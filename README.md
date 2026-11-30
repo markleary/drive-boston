@@ -8,7 +8,7 @@ Drive Boston is a single-player, free-roaming browser game set in a 207 km² mod
 
 ## AI
 
-Every line of code was generated with AI, starting with a proof of concept limited to Back Bay generated with GPT-6 Astra. From there I have used various OpenAI and Claude models to expand and improve the game, with Codex reviewing every PR and the harness automatically fixing its findings. I am responsible for the game design, QA/testing, and some initial architecture decisions. Welcome to the future :)
+Every line of code was generated with AI (including procedurally generated graphics and audio assets), starting with a proof of concept limited to Back Bay generated with GPT-6 Astra. From there I have used various OpenAI and Claude models to expand and improve the game, with Codex reviewing every PR and the harness automatically fixing its findings. I am responsible for the game design, QA/testing, and some initial architecture decisions only, and have zero game development experience. Welcome to the future :)
 
 ## Run
 
