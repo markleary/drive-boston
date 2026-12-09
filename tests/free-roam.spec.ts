@@ -13,7 +13,7 @@ test('free roam has moving MBTA services, clear controls, and a drivable elevate
   // 148 masts (193 when every tile within 40 m of a signal planned it and those near a border were drawn twice).
   await expect.poll(async()=>{const s=await snapshot(page);return s.signalCount>140&&s.exactBuildingColliders>=3;},{timeout:60000}).toBe(true);
   let state=await snapshot(page);
-  expect(state.transitCount).toBe(48);expect(state.transit.filter(a=>a.kind==='tram')).toHaveLength(10);expect(state.transit.filter(a=>a.kind==='bus')).toHaveLength(38);
+  expect(state.transitCount).toBe(52);expect(state.transit.filter(a=>a.kind==='tram')).toHaveLength(10);expect(state.transit.filter(a=>a.kind==='bus')).toHaveLength(42);
   expect(state.signalCount).toBeGreaterThan(140);expect(state.exactBuildingColliders).toBeGreaterThanOrEqual(3);expect(state.groundCover.puddles).toBeGreaterThan(15);
   await destination(page,'huntington-mfa');const initial=(await snapshot(page)).transit;
   // A trolley and a bus serve the Museum of Fine Arts stop; both must be under way (a bus elsewhere may be held at a signal or a terminal).
