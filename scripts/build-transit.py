@@ -31,17 +31,18 @@ GREEN_BRANCHES={
 }
 GREEN_E={'canonical-8000015':('E MEDFORD / TUFTS',['831542201','9267575','832390268','832390271','832390272']),'canonical-8000018':('E HEATH STREET',['832390273','832390270','832390269','218004436','831542200'])}
 # Typical (typicality 1) MBTA bus patterns, one per direction; each is clipped to coverage.
-BUS_ROUTES=['39','1','66','28','23','57','86','9','131']
+BUS_ROUTES=['39','1','66','28','23','57','86','9','131','137']
 # Station busways and the Harvard Square bus tunnel are not streets: metres cut from the
 # (start, end) of a shape so a bus begins and finishes on the public road (the Forest Hills,
 # Ruggles, Mattapan and Malden Center busways, and the tunnel portal below Harvard Square).
-TRIM={'390179':(40,0),'280217':(95,25),'230246':(75,0),'660341':(0,230),'860193':(0,225),'1310098':(64,0),'1310097':(0,72)}
+TRIM={'390179':(40,0),'280217':(95,25),'230246':(75,0),'660341':(0,230),'860193':(0,225),'1310098':(64,0),'1310097':(0,72),'1370200':(64,0),'1370201':(0,72)}
 # A busway a route passes through mid-route cannot be trimmed. Its station's parent coordinate
 # can sit beyond the berths (Oak Grove's is 71 m west of the 131's busway loop), so it is
 # matched within this many metres and the bus dwells at the nearest point of its loop.
 BUSWAY_STATIONS={'place-ogmnl':80}
 def fetch(args,route,kind,query):
- file=args.cache/f'{route}-{kind}.json';url='https://api-v3.mbta.com/'+kind+'?'+urllib.parse.urlencode(query)
+ suffix=f"-{query['filter[direction_id]']}" if 'filter[direction_id]' in query else ''
+ file=args.cache/f'{route}-{kind}{suffix}.json';url='https://api-v3.mbta.com/'+kind+'?'+urllib.parse.urlencode(query)
  if args.download or not file.exists():
   for attempt in range(6):
    try:
@@ -125,8 +126,15 @@ def main():
  for line in GREEN_BRANCHES:
   for kind in ['shapes','stops']:fetch(args,line,kind,{'filter[route]':line})
   selected.extend((line,shape,'tram',destination,direction)for shape,destination,direction in typical_patterns(args,line))
+ bus_stops={}
  for route in BUS_ROUTES:
-  for kind in ['shapes','stops']:fetch(args,route,kind,{'filter[route]':route})
+  fetch(args,route,'shapes',{'filter[route]':route})
+  # Both curbs of Main Street fall inside the matching radius. Keep the
+  # 137's Essex/Upham and east/west Foster stops on their respective trips.
+  if route=='137':
+   for direction in (0,1):
+    bus_stops[route,direction]=fetch(args,route,'stops',{'filter[route]':route,'filter[direction_id]':direction})['data']
+  else:bus_stops[route,0]=bus_stops[route,1]=fetch(args,route,'stops',{'filter[route]':route})['data']
   selected.extend((route,shape,'bus',destination,direction)for shape,destination,direction in typical_patterns(args,route))
  nodes={};ways={}
  for name,bbox in [('huntington-portal','-71.090,42.339,-71.085,42.344'),('huntington-middle','-71.104,42.333,-71.090,42.340'),('huntington-south','-71.113,42.3279,-71.102,42.335')]:
@@ -167,7 +175,8 @@ def main():
   start,end=max(runs,key=lambda r:r[1]-r[0]);cut=TRIM.get(shape_id,(0,0));geometry=substring(source,start+cut[0],end-cut[1])
   points=list(geometry.coords);kept=round(100*geometry.length/source.length)
   stops=[]
-  for stop in json.loads((args.cache/f'{line}-stops.json').read_text())['response']['data']:
+  stop_data=bus_stops[line,direction] if kind=='bus' else json.loads((args.cache/f'{line}-stops.json').read_text())['response']['data']
+  for stop in stop_data:
    a=stop['attributes'];pt=Point(world(a['longitude'],a['latitude']))
    # MBTA parent-station coordinates can sit beyond a terminal platform end (Cleveland
    # Circle is 54 m beyond the inbound route's first node). Place its dwell inside the

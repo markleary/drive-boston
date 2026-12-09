@@ -16,9 +16,11 @@ export interface TransitData {routes:TransitRoute[];sources:{name:string;url:str
  * settle right of way with it instead of only braking for what is ahead. */
 export interface TrafficObstacle {x:number;y:number;z:number;halfLength?:number;halfWidth?:number;speed?:number;yaw?:number;pose?:(travel:number)=>{x:number;z:number;yaw:number};}
 interface Route extends TransitRoute {rail?:RailProfile;distances:number[];signalStops:{distance:number;yaw:number}[];decks:(Road|undefined)[];lanes?:BusLanes;}
+interface BusTurn {start:number;end:number;curve:THREE.CubicBezierCurve;}
 /** A bus's lateral position every DECK_STEP, in metres right of its route shape along (rx, rz):
- * `base` is the right-hand lane of the street it rides, `base + delta` the lane clear of the tram tracks. */
-export interface BusLanes {base:Float32Array;delta:Float32Array;rx:Float32Array;rz:Float32Array;}
+ * `base` is the right-hand lane of the street it rides, `base + delta` the lane clear of the tram tracks.
+ * On a sharp turn the curve replaces the base lane through the junction. */
+export interface BusLanes {base:Float32Array;delta:Float32Array;rx:Float32Array;rz:Float32Array;turns?:Map<number,BusTurn>;}
 /** `offset`: metres beyond the bus's street lane toward its track-clear lane, held in metres so the lane narrowing ahead does not move it;
  * `lateral`: the speed (m/s) of the lane change under way, 0 while the bus holds; `near`: a tram calls for the track-clear lane. */
 interface Actor {offset:number;lateral:number;near:boolean;lean:number;signalStop?:number;signalCommitted?:boolean;route:Route;distance:number;speed:number;dwell:number;nextStop:number;model:THREE.Group;tram?:ReturnType<typeof createGreenLine>;bodies:RAPIER.RigidBody[];x:number;z:number;y:number;yaw:number;lastStop:string;}
@@ -118,6 +120,7 @@ function smooth(values:Float32Array,radius:number){
  * unchanged and the bus queues behind the tram. */
 export function routeLanes(city:CityData,route:Pick<Route,'points'|'distances'|'length'|'decks'>,tracks:Map<string,TrackSegment[]>=new Map()):BusLanes{
  const n=Math.floor(route.length/DECK_STEP)+1,base=new Float32Array(n).fill(NaN),outer=new Float32Array(n).fill(Infinity),inner=new Float32Array(n).fill(-Infinity),rx=new Float32Array(n),rz=new Float32Array(n),beside:number[][]=[];
+ const streets:(Road|undefined)[]=[];
  let hx=0,hz=1,street:Road|undefined;
  for(let k=0;k<n;k++){
   const s=k*DECK_STEP,p=transitPoint(route,s),a=transitPoint(route,s-6),b=transitPoint(route,s+6),l=Math.hypot(b[0]-a[0],b[1]-a[1]);
@@ -139,7 +142,7 @@ export function routeLanes(city:CityData,route:Pick<Route,'points'|'distances'|'
     for(const road of roadsNear(city,p[0],p[1]))if(!!road.elevations===level){const m=match(road);if(m&&(!best||m.score<best.score))best=m;}
    }
   }
-  street=best?.road;if(!best)continue;
+  street=best?.road;streets[k]=street;if(!best)continue;
   const side=(best.x-p[0])*rx[k]+(best.z-p[1])*rz[k],paved=best.road.pavedWidth??best.road.width;
   base[k]=side+streetLane(best.road);outer[k]=side+paved/2-BUS_HALF-CURB_MARGIN;inner[k]=best.road.oneway?side-paved/2+BUS_HALF+CURB_MARGIN:side+BUS_HALF;
  }
@@ -168,7 +171,38 @@ export function routeLanes(city:CityData,route:Pick<Route,'points'|'distances'|'
  const median=(v:number[])=>v.sort((a,b)=>a-b)[v.length>>1],limit=(room:Float32Array,pick:(v:number[])=>number)=>smooth(window(window(room,2,median),4,pick),4);
  const right=limit(outer.map((v,k)=>v-lane[k]),v=>Math.min(...v)),left=limit(inner.map((v,k)=>v-lane[k]),v=>Math.max(...v)),delta=smooth(held,8);
  for(let k=0;k<n;k++)delta[k]=delta[k]>0?Math.max(0,Math.min(delta[k],right[k])):Math.min(0,Math.max(delta[k],left[k]));
- return{base:lane,delta,rx:smooth(rx,2),rz:smooth(rz,2)};
+ const lanes={base:lane,delta,rx:smooth(rx,2),rz:smooth(rz,2)};
+ return{...lanes,turns:roundBusTurns({...route,lanes},streets)};
+}
+/** At an acute intersection the rotating lane offset can double back on itself
+ * (the 131 from Upham onto Main). Join the two street lanes tangentially in
+ * world space, keeping route distances for stops, signals and traffic forecasts. */
+function roundBusTurns(route:Pick<Route,'points'|'distances'|'length'|'decks'>&{lanes:BusLanes},streets:(Road|undefined)[]){
+ const turns=new Map<number,BusTurn>();
+ const point=(s:number)=>new THREE.Vector2(...busPoint(route,s));
+ let previousEnd=0;
+ for(const s of route.distances){
+  const corner=point(s),incoming=corner.clone().sub(point(s-DECK_STEP)),outgoing=point(s+DECK_STEP).sub(corner);
+  if(incoming.angleTo(outgoing)<2*Math.PI/3)continue;
+  // Use 10 m of each approach, extending to two bus lengths where even the
+  // source shape folds through 120 degrees (a 12 m run spans less than 6 m).
+  const reach=dist(transitPoint(route,s-6),transitPoint(route,s+6))<6?24:10;
+  const center=Math.round(s/DECK_STEP),first=center-reach/DECK_STEP,last=center+reach/DECK_STEP;
+  if(first<=previousEnd||last>=streets.length-1)continue;
+  const from=streets[first],to=streets[last];
+  if(!from||!to||from===to||route.decks.slice(first,last+1).some(Boolean)||route.lanes.delta.subarray(first,last+1).some(Boolean))continue;
+  const start=first*DECK_STEP,end=last*DECK_STEP,a=point(start),b=point(end);
+  const handle=(end-start)*.2;
+  const entry=a.clone().sub(point(start-DECK_STEP)).setLength(handle).add(a);
+  const exit=b.clone().sub(point(end+DECK_STEP)).setLength(handle).add(b);
+  const curve=new THREE.CubicBezierCurve(a,entry,exit,b);
+  const fits=curve.getPoints(last-first).every(p=>[from,to].some(road=>roadProjection(road,p.x,p.y).distance+BUS_HALF<=(road.pavedWidth??road.width)/2));
+  if(!fits)continue;
+  const turn={start,end,curve};
+  for(let k=first;k<last;k++)turns.set(k,turn);
+  previousEnd=last;
+ }
+ return turns;
 }
 /** A lane array sampled `distance` along the route. */
 function laneAt(values:Float32Array,distance:number){const at=Math.max(0,Math.min(values.length-1,distance/DECK_STEP)),i=Math.floor(at),j=Math.min(values.length-1,i+1);return values[i]+(values[j]-values[i])*(at-i);}
@@ -176,7 +210,12 @@ function laneAt(values:Float32Array,distance:number){const at=Math.max(0,Math.mi
 export function busPoint(route:Pick<Route,'points'|'distances'|'length'>&{lanes?:BusLanes},distance:number,shift=0,extra=0):Point2{
  const p=transitPoint(route,distance),lanes=route.lanes;if(!lanes)return p;
  const at=Math.max(0,Math.min(lanes.base.length-1,distance/DECK_STEP)),i=Math.min(lanes.base.length-2,Math.floor(at)),f=Math.max(0,Math.min(1,at-i)),j=Math.min(lanes.base.length-1,i+1);
- if(i<0)return p;const mix=(v:Float32Array)=>v[i]+(v[j]-v[i])*f,offset=mix(lanes.base)+shift*mix(lanes.delta)+extra;
+ if(i<0)return p;const mix=(v:Float32Array)=>v[i]+(v[j]-v[i])*f,turn=lanes.turns?.get(i);
+ if(turn){
+  const q=turn.curve.getPoint((distance-turn.start)/(turn.end-turn.start));
+  return[q.x+mix(lanes.rx)*extra,q.y+mix(lanes.rz)*extra];
+ }
+ const offset=mix(lanes.base)+shift*mix(lanes.delta)+extra;
  return[p[0]+mix(lanes.rx)*offset,p[1]+mix(lanes.rz)*offset];
 }
 function routeData(source:TransitRoute,city:CityData):Route{
@@ -255,7 +294,12 @@ export function createTransit(scene:THREE.Scene,city:CityData,physics:DrivingPhy
   update(dt:number,player:PlayerTrafficState,observer:Pick<VehicleState,'x'|'y'|'z'>=player,traffic:TrafficObstacle[]=[]){
    dt=Math.max(0,Math.min(dt,1/30));elapsed+=dt;const fleet=obstacles();tracks.updateVisibility(observer.x,observer.z);
    for(const actor of actors){
-    const p=transitPoint(actor.route,actor.distance),look=transitPoint(actor.route,actor.distance+6),fx=Math.sin(actor.yaw),fz=Math.cos(actor.yaw),half=actor.tram?11.25:6;
+    // Slow for the bend the bus will actually drive, even where the source
+    // shape still points back down the street during a rounded turn.
+    const turns=actor.route.lanes?.turns,upcoming=actor.distance+6;
+    const rounded=turns?.has(Math.floor(actor.distance/DECK_STEP))||turns?.has(Math.floor(upcoming/DECK_STEP));
+    const sample=rounded?busPoint:transitPoint;
+    const p=sample(actor.route,actor.distance),look=sample(actor.route,upcoming),fx=Math.sin(actor.yaw),fz=Math.cos(actor.yaw),half=actor.tram?11.25:6;
     let target=actor.tram?8:8.5;
     const upcomingYaw=Math.atan2(look[0]-p[0],look[1]-p[1]),turn=Math.abs(Math.atan2(Math.sin(upcomingYaw-actor.yaw),Math.cos(upcomingYaw-actor.yaw)));target*=1-Math.min(.7,turn*.6);
     const stop=actor.route.stops[actor.nextStop];

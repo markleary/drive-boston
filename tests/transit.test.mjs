@@ -12,7 +12,7 @@ import {createRailProfile,railCovered} from '../src/simulation/transit-rail-surf
 import {tileCollisionIndices} from '../src/render/tile-geometry.ts';
 
 import {loadCentralCity,loadMetroCity} from './helpers/metro-city.mjs';
-const BUS_LINES=['1','9','23','28','39','57','66','86','131'];
+const BUS_LINES=['1','9','23','28','39','57','66','86','131','137'];
 const withDistances=route=>{const distances=[0];for(let i=1;i<route.points.length;i++)distances.push(distances.at(-1)+Math.hypot(route.points[i][0]-route.points[i-1][0],route.points[i][1]-route.points[i-1][1]));return{...route,distances,length:distances.at(-1)};};
 test('perpendicular signal approaches never receive green together and include clearance time',()=>{
  for(let time=0;time<64;time+=.05){
@@ -32,7 +32,7 @@ test('mapped Green Line uses separate surface tracks and every bus route stays w
  // and the Boston Medical Center model whose overhead link straddles Massachusetts
  // Avenue); tests/street-corridors.test.mjs drives the open street corridors.
  const complexes=meshBuildingIds;
- assert.equal(data.routes.filter(r=>r.kind==='tram').length,8);assert.equal(data.routes.filter(r=>r.kind==='bus').length,18);
+ assert.equal(data.routes.filter(r=>r.kind==='tram').length,8);assert.equal(data.routes.filter(r=>r.kind==='bus').length,2*BUS_LINES.length);
  for(const line of BUS_LINES)assert.equal(data.routes.filter(r=>r.line===line).length,2,`route ${line} runs in both directions`);
  for(const route of data.routes){
   assert.ok(route.points.length>80);assert.ok(route.stops.length>=(route.line==='Green-D'?6:8));
