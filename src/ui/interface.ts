@@ -1,3 +1,4 @@
+import { loading } from './loading';
 import {DEFAULT_CAR, PLAYER_CARS, isPlayerCarId, isElectricCar, type PlayerCarId} from '../simulation/player-cars.ts';
 import type { CameraMode, CityData, DriveInput, LightingMode, Point2, TravelMode, VehicleState } from '../types';
 import type { QualityMode } from '../render/graphics';
@@ -85,11 +86,6 @@ export function formatRouteTime(seconds: number) {
   return minutes < 60 ? `${minutes} min` : `${Math.floor(minutes / 60)} h ${minutes % 60} min`;
 }
 const cameraNames: Record<CameraMode, string> = { chase: 'Chase camera', hood: 'Hood camera', cockpit: 'Cockpit camera', aerial: 'Aerial camera' };
-// Title screen copy. Status lines follow the displayed percentage; tips rotate while the screen is up.
-const LOAD_STEPS: [number, string][] = [[12,'Paving the Mass Pike'],[26,'Placing 4,000 orange cones'],[40,'Streaming Back Bay brownstones'],[54,'Timing the lights on Comm Ave'],[68,'Filling the Zakim with traffic'],[82,'Removing turn signals from local drivers'],[100,'Lighting up the Custom House clock']];
-const LOAD_TIPS = ['Storrow Drive overpasses are low. Box trucks get “Storrowed” every September.','Rotaries: traffic already in the circle has the right of way. In theory.','The Big Dig put I-93 underground. Follow the overhead signs in the tunnels.','Park in the Seaport and walk to the North End. There are no spots on Hanover Street.','The Harvard Bridge on Mass Ave is 364.4 smoots long, plus or minus one ear.'];
-const EMBLEM = '<svg class="welcome-emblem" viewBox="0 0 120 120" role="img" aria-label="Boston Free Drive emblem"><circle cx="60" cy="60" r="55" fill="none" stroke="currentColor" stroke-width="5"/><g stroke="currentColor" stroke-width="3" stroke-linecap="round"><path d="M60 34 28 78M60 44 42 78M60 34l32 44M60 44l18 34"/></g><g stroke="#f3eee6" stroke-linecap="round" fill="none"><path d="M60 22v36M60 58 50 88M60 58l10 30" stroke-width="7"/><path d="M22 78h76" stroke-width="6"/></g></svg>';
-
 function distanceToSegment(point: Point2, a: Point2, b: Point2) {
   const dx = b[0] - a[0], dz = b[1] - a[1];
   const t = Math.max(0, Math.min(1, ((point[0] - a[0]) * dx + (point[1] - a[1]) * dz) / (dx * dx + dz * dz || 1)));
@@ -101,7 +97,7 @@ export function createInterface(city: CityData, callbacks: InterfaceCallbacks) {
   const host = document.querySelector<HTMLElement>('#interface')!;
   if (!host) throw new Error('Missing game interface container');
   host.classList.add('not-started');
-  host.innerHTML = `
+  host.insertAdjacentHTML('beforeend',`
     <div class="hud brand"><div class="brand-symbol" aria-hidden="true">B</div><div><div class="brand-name">BOSTON</div><div class="brand-subtitle" id="neighborhood-label">Back Bay, Massachusetts</div></div></div>
     <div class="hud location-pill" id="location-pill"><span class="location-dot"></span><span class="location-text"><span id="location-label">Copley Square</span><span class="next-street hidden" id="next-street"><span class="next-prefix">Next</span><span id="next-street-label"></span></span></span><span class="gps-guide hidden" id="gps-guide" data-testid="gps-guide"><span class="gps-arrow" id="gps-arrow"></span><span class="gps-copy"><span class="gps-line"><strong class="gps-distance" id="gps-distance"></strong><span class="gps-instruction" id="gps-instruction"></span></span><span class="gps-summary" id="gps-summary"></span></span><span class="sr-only" id="gps-announce" role="status" aria-live="polite"></span></span></div>
     <nav class="hud travel-switch" aria-label="Travel mode"><button data-travel="drive" data-testid="mode-drive" class="active" aria-pressed="true" aria-label="Drive mode">Drive <kbd>1</kbd></button><button data-travel="bike" data-testid="mode-bike" aria-pressed="false" aria-label="Ultra Bee bike mode">Ultra Bee <kbd>2</kbd></button><button data-travel="helicopter" data-testid="mode-helicopter" aria-pressed="false" aria-label="Helicopter mode">Helicopter <kbd>3</kbd></button><button data-travel="walk" data-testid="mode-walk" aria-pressed="false" aria-label="Walk mode">Walk <kbd>4</kbd></button><span class="pad-only pad-switch">${g('DpadLR')}</span></nav>
@@ -116,17 +112,6 @@ export function createInterface(city: CityData, callbacks: InterfaceCallbacks) {
     <div class="toast" id="toast" role="status" aria-live="polite"></div>
     <div class="storrow-toast" id="storrow-toast" role="status" aria-live="polite"></div>
     <button class="storrow-recovery hidden" id="storrow-recovery" aria-label="Repair truck and return to the road">Repair &amp; return to road <kbd>R</kbd></button>
-    <section class="welcome" id="welcome" aria-label="Welcome to Boston">
-      <img class="welcome-scene" id="welcome-scene" src="${import.meta.env.BASE_URL}title-scene.jpg" alt="" aria-hidden="true"><div class="welcome-veil" id="welcome-veil" aria-hidden="true"></div><div class="welcome-shade" aria-hidden="true"></div>
-      <div class="welcome-top">${EMBLEM}<div class="welcome-wordmark"><span>BOSTON</span><span class="welcome-slash">/</span><span class="welcome-accent">FREE DRIVE</span></div></div>
-      <div class="welcome-content"><div class="welcome-eyebrow">NO MISSIONS. NO TIMER.</div><h1>Boston.</h1><p class="welcome-description">Just the city, from the Pike to the Tobin. Pick a direction and drive.</p>
-        <div class="welcome-loader"><div class="loading-row"><span class="loading-copy" id="loading-copy" role="status">${LOAD_STEPS[0][1]}</span><span class="loading-pct" id="loading-pct" aria-hidden="true">0%</span></div><div class="loading-track" id="loading-track" role="progressbar" aria-label="Loading Boston" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><div class="loading-progress" id="loading-progress"></div></div>
-          <div class="ready-row"><span class="ready-copy">Your car is ready.</span><button class="welcome-start" id="start-drive" disabled data-testid="start-drive">Start driving <span class="pad-only">${g('A')}</span>${svg('arrow')}</button></div></div>
-        <div class="welcome-foot" id="welcome-foot">Single player / Keyboard, touch or gamepad</div>
-        <div class="previous-session hidden" id="previous-session"><button type="button" class="text-btn" id="copy-session-report">Copy previous session report</button><span id="session-copy-status" role="status"></span><textarea class="hidden" id="session-report" readonly rows="3" aria-label="Previous session report"></textarea></div></div>
-      <div class="welcome-tip"><span class="welcome-tip-count" id="welcome-tip-count">TIP 01 / 05</span><p id="welcome-tip">${LOAD_TIPS[0]}</p></div>
-      <div class="welcome-coordinate">42.3499° N &nbsp; 71.0773° W</div>
-    </section>
     <section class="modal-scrim hidden" id="settings-modal" role="dialog" aria-modal="true" aria-labelledby="settings-title">
       <div class="panel"><button class="close-btn" id="close-settings" aria-label="Resume driving">${svg('close')}</button><div class="eyebrow">Take a moment</div><h2 id="settings-title">Your afternoon.</h2>
         <div class="touch-settings"><span class="setting-label">Touch controls</span><div class="segments" aria-label="Touch control layout"><button data-touch-mode="analog" class="active" aria-pressed="true">Steering + pedals</button><button data-touch-mode="joystick" aria-pressed="false">Combined joystick</button></div><p class="touch-help" id="touch-help">Drag left or right to steer. Use Gas and Brake to control speed. Stop before choosing D or R.</p>
@@ -156,8 +141,9 @@ export function createInterface(city: CityData, callbacks: InterfaceCallbacks) {
         <div id="graphics-copy-status" role="status"></div>
       </div>
     </section>
-  `;
+  `);
   const el = <T extends HTMLElement = HTMLElement>(id: string) => host.querySelector<T>(`#${id}`)!;
+  el('start-drive').insertAdjacentHTML('beforeend',`<span class="pad-only">${g('A')}</span>${svg('arrow')}`);
   const disposers: (() => void)[] = [];
   const on = (target: EventTarget, event: string, listener: EventListener, options?: AddEventListenerOptions) => {
     target.addEventListener(event, listener, options); disposers.push(() => target.removeEventListener(event, listener, options));
@@ -524,26 +510,9 @@ export function createInterface(city: CityData, callbacks: InterfaceCallbacks) {
     ctx.shadowColor='transparent';ctx.strokeStyle='#fffaf0';ctx.lineWidth=2;ctx.stroke();
     ctx.beginPath();ctx.arc(0,-16,3.4,0,Math.PI*2);ctx.fillStyle='#fffaf0';ctx.fill();ctx.restore();
   }
-  // Title screen progress. Boot reports a few coarse stages, so the shown value eases toward the
-  // latest stage, then creeps toward the next while a long step runs. The scene fades in with it.
-  let loadTarget=0,loadShown=0,loadSince=performance.now(),loadStep=0,loadFrame=0,loadFailed=false,tipIndex=Math.floor(Math.random()*LOAD_TIPS.length);
-  function showTip(){el('welcome-tip').textContent=LOAD_TIPS[tipIndex];el('welcome-tip-count').textContent=`TIP ${String(tipIndex+1).padStart(2,'0')} / ${String(LOAD_TIPS.length).padStart(2,'0')}`;}
-  const tipTimer=window.setInterval(()=>{tipIndex=(tipIndex+1)%LOAD_TIPS.length;showTip();},6000);showTip();
-  function drawLoading(){
-    const pct=Math.floor(loadShown*100),step=Math.max(0,LOAD_STEPS.findIndex(([limit])=>pct<limit));
-    el('loading-progress').style.width=`${(loadShown*100).toFixed(1)}%`;el('loading-pct').textContent=`${pct}%`;el('loading-track').setAttribute('aria-valuenow',String(pct));
-    el('welcome-veil').style.opacity=(.94-.54*loadShown).toFixed(3);
-    if(!loadFailed&&step!==loadStep){loadStep=step;el('loading-copy').textContent=LOAD_STEPS[step][1];}
-  }
-  function animateLoading(now:number){
-    if(ready||loadFailed)return;
-    const ceiling=loadTarget+(.97-loadTarget)*.75*(1-Math.exp(-(now-loadSince)/7000));
-    loadShown+=(Math.max(loadShown,ceiling)-loadShown)*.06;drawLoading();loadFrame=requestAnimationFrame(animateLoading);
-  }
-  loadFrame=requestAnimationFrame(animateLoading);
   function start() {
     if (!ready || started) return;
-    window.clearInterval(tipTimer);
+    loading.finish();
     started = true; host.classList.remove('not-started'); el('welcome').classList.add('leaving');
     window.setTimeout(() => el('welcome').classList.add('hidden'), 700);
     callbacks.onStart?.(); updatePause();
@@ -924,8 +893,8 @@ export function createInterface(city: CityData, callbacks: InterfaceCallbacks) {
         card:{visible:!el('map-route-card').classList.contains('hidden'),name:el('map-route-name').textContent,meta:el('map-route-meta').textContent}})},isTouchEnabled:()=>host.classList.contains('touch-enabled'),
     getTouchInput:():DriveInput=>touchDriving.getInput(),
     getFlightTouchInput:()=>flightTouch.getInput(),
-    setLoading(message:string,progress?:number){el('loading-track').setAttribute('aria-valuetext',message);if(progress!==undefined){loadTarget=Math.max(loadTarget,Math.min(1,progress));loadSince=performance.now();}},
-    setReady(){ready=true;cancelAnimationFrame(loadFrame);loadShown=1;drawLoading();el('welcome').classList.add('ready');el<HTMLButtonElement>('start-drive').disabled=false;if(graphicsInterrupted)el<HTMLButtonElement>('resume-graphics').disabled=!graphicsRestored;else el('start-drive').focus();},
+    setLoading:loading.stage,
+    setReady(){ready=true;loading.stage('Your car is ready',1);el('welcome').classList.add('ready');el<HTMLButtonElement>('start-drive').disabled=false;if(graphicsInterrupted)el<HTMLButtonElement>('resume-graphics').disabled=!graphicsRestored;else el('start-drive').focus();},
     setPreviousSessionReport(report:string){previousSessionReport=report;el('previous-session').classList.toggle('hidden',!report);},
     setGraphicsInterrupted(report:string){
       if(!graphicsInterrupted)graphicsFocus=document.activeElement instanceof HTMLElement?document.activeElement:null;
@@ -942,8 +911,8 @@ export function createInterface(city: CityData, callbacks: InterfaceCallbacks) {
       el('graphics-status').textContent='Graphics restored. Continue from where your drive paused.';
       el<HTMLButtonElement>('resume-graphics').disabled=!ready;
     },
-    setError(message:string){loadFailed=true;cancelAnimationFrame(loadFrame);el('loading-copy').textContent=message;el('loading-copy').style.color='#ffd1ad';el('welcome').classList.remove('hidden','leaving','ready');host.classList.add('not-started');el<HTMLButtonElement>('start-drive').disabled=true;ready=false;started=false;updatePause();},
+    setError(message:string){loading.fail(message);el('welcome').classList.remove('hidden','leaving','ready');host.classList.add('not-started');el<HTMLButtonElement>('start-drive').disabled=true;ready=false;started=false;updatePause();},
     setCamera:(mode:CameraMode)=>setCamera(mode),setLighting:(mode:LightingMode)=>setLighting(mode),setSound:(enabled:boolean)=>setSound(enabled),setQuality:(mode:QualityMode)=>setQuality(mode),setTravelMode:(mode:TravelMode)=>setTravelMode(mode),toast,showStorrowed,
-    destroy(){flightTouch.dispose();touchDriving.dispose();diagnostics.destroy();disposers.forEach(fn=>fn());window.clearTimeout(toastTimer);window.clearTimeout(storrowTimer);host.innerHTML='';},
+    destroy(){loading.finish();flightTouch.dispose();touchDriving.dispose();diagnostics.destroy();disposers.forEach(fn=>fn());window.clearTimeout(toastTimer);window.clearTimeout(storrowTimer);host.innerHTML='';},
   };
 }

@@ -101,8 +101,11 @@ function ballastTexture(){
 
 /** rail.json from the package, or undefined when the package has none (an older
  * package, or a dev server answering a missing file with index.html). */
-export async function loadRailData(url:string):Promise<RailData|undefined>{
- try{const response=await fetch(url);if(!response.ok)return undefined;const data=JSON.parse(await response.text());return isRailData(data)?data:undefined;}catch{return undefined;}
+export async function loadRailData(read:(name:string)=>Promise<ArrayBuffer>):Promise<RailData|undefined>{
+  try{
+    const data=JSON.parse(new TextDecoder().decode(await read('rail.json')));
+    return isRailData(data)?data:undefined;
+  }catch{return undefined;}
 }
 
 export function createRailTracks(scene:THREE.Scene,city:CityData,physics:DrivingPhysics|undefined,data:RailData,{mobile=false}:{mobile?:boolean}={}){

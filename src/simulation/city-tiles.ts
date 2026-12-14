@@ -1,3 +1,4 @@
+import {unpackTerrain} from './terrain-pack.ts';
 import type { Building, CityData, HighwaySign, Point2 } from '../types';
 import { decodeElevation, gunzip, parseTile, tileFile, tileKey, tileOf, type CityTile, type TileBuilding } from './tile-format.ts';
 import { PackedHull, parseFar, type FarBuilding, type FarCity } from './far-format.ts';
@@ -51,7 +52,10 @@ export async function resolveCity(city: CityData, read: Reader, mobile = false):
   const elevation = city.elevation as (CityData['elevation'] & { file?: string; scale?: number }) | undefined;
   const tiles = (city as Partial<MetroCity>).tiles;
   const [heights, far, tunnels] = await Promise.all([
-    elevation?.file ? read(elevation.file).then(gunzip).then(buffer => decodeElevation(buffer, elevation.scale ?? .01)) : undefined,
+    elevation?.file ? read(elevation.file).then(gunzip).then(buffer => {
+      if(elevation.encoding==='dbe1-gzip')buffer=unpackTerrain(buffer,elevation.width,elevation.height);
+      return decodeElevation(buffer,elevation.scale??.01);
+    }) : undefined,
     tiles ? read(tiles.far).then(gunzip).then(buffer => parseFar(buffer, mobile)) : undefined,
     city.tunnels ? Promise.all((city.tunnels.files??[city.tunnels.file]).map(file=>read(file).then(buffer=>JSON.parse(new TextDecoder().decode(buffer)) as Pick<CityData,'roads'|'landmarks'|'sources'>&{signs?:HighwaySign[]}))) : undefined,
   ]);

@@ -1,6 +1,5 @@
 import {DEFAULT_CAR, type PlayerCarId} from './simulation/player-cars';
-import '@fontsource/bebas-neue/latin-400.css';import '@fontsource/barlow/latin-400.css';import '@fontsource/barlow/latin-700.css';import '@fontsource/jetbrains-mono/latin-400.css';
-import './style.css';
+import type { CityAssets } from './city-assets';
 import * as THREE from 'three';
 import { Ray } from '@dimforge/rapier3d-compat';
 import { DrivingPhysics } from './physics/vehicle';
@@ -63,11 +62,10 @@ import { DriveAudio, type ImpactKind } from './simulation/audio';
 import type { Impact } from './physics/vehicle';
 import type { CameraMode, CityData, DriveInput, LightingMode, TravelMode } from './types';
 
-async function boot(){
+export async function boot(data:CityData,assets:CityAssets){
   const mobile=matchMedia('(pointer: coarse)').matches;
-  const response=await fetch(`${import.meta.env.BASE_URL}data/city.json`);if(!response.ok)throw new Error('The neighborhood data could not be loaded. Please reload.');
-  const read=async(name:string)=>{const r=await fetch(`${import.meta.env.BASE_URL}data/${name}`);if(!r.ok)throw new Error(`City data file ${name} could not be loaded. Please reload.`);return r.arrayBuffer();};
-  const city:CityData=await resolveCity(await response.json(),read,mobile);
+  const read=(name:string)=>assets.read('data/'+name);
+  const city=await resolveCity(data,read,mobile);
   const metro=isMetroCity(city);
   let cameraMode:CameraMode='chase',lighting:LightingMode='golden';
   let travelMode:TravelMode='drive';
@@ -151,13 +149,12 @@ async function boot(){
   });
   ui.setPreviousSessionReport(journal.previousReport);
   ui.setQuality(quality);
-  ui.setLoading('Preparing the streets',.06);
+  const soundReady=audio.warmup();
   // Paint the welcome screen before the one-time roadbed preparation. Complete
   // grading before either world rendering or physics caches the ground mesh.
   await new Promise<void>(resolve=>requestAnimationFrame(()=>setTimeout(resolve,0)));
   // Metro builds ship the roadbed already graded (scripts/grade-terrain.mjs).
   const roadGrading:RoadGradingStats&{offline?:boolean}=city.elevation?.graded?{roads:0,changedVertices:0,maxCut:0,maxFill:0,elapsedMs:0,...(city.elevation.grading as Partial<RoadGradingStats>),offline:true}:prepareRoadTerrain(city);
-  ui.setLoading('Preparing the neighborhood',.12);
   // Desktop antialiasing comes from its HDR target; mobile renders directly without MSAA.
   const renderer=new THREE.WebGLRenderer({antialias:false,powerPreference:mobile?'default':'high-performance'});
   renderer.setPixelRatio(mobile?1:Math.min(devicePixelRatio,1.65));renderer.setSize(innerWidth,innerHeight);renderer.shadowMap.enabled=true;renderer.shadowMap.type=THREE.PCFShadowMap;renderer.toneMapping=THREE.ACESFilmicToneMapping;renderer.outputColorSpace=THREE.SRGBColorSpace;
@@ -227,20 +224,21 @@ async function boot(){
           return {x:saved.x as number,z:saved.z as number,yaw:saved.yaw as number,roadId:typeof saved.roadId==='string'?saved.roadId:undefined};
       }catch{/* Storage is optional. */}
     })();
-    // Optional: a package without rail.json simply has no railway track.
-    const railRequest=loadRailData(`${import.meta.env.BASE_URL}data/rail.json`);
-    // Optional as well: without airfield.json Logan's airfield is the bare ground of the survey.
-    const airfieldRequest=loadAirfieldData(`${import.meta.env.BASE_URL}data/airfield.json`);
-    const transitResponse=await fetch(`${import.meta.env.BASE_URL}data/transit.json`);if(!transitResponse.ok)throw new Error('Transit data could not be loaded. Please reload.');
-    const transitData:TransitData=await transitResponse.json();reserveTransitCorridors(city,transitData.routes);
-    const fleetResponse=await fetch(`${import.meta.env.BASE_URL}models/traffic-fleet.glb`);if(!fleetResponse.ok)throw new Error('The traffic models could not be loaded. Please reload.');await prepareNPCVehicles(await fleetResponse.arrayBuffer());
-    city.airfield=await airfieldRequest;
+    const [transitBody,fleet,railData,airfield]=await Promise.all([
+      read('transit.json'),assets.read('models/traffic-fleet.glb'),loadRailData(read),loadAirfieldData(read),
+    ]);
+    ui.setLoading('Preparing the streets',.70);
+    const transitData:TransitData=JSON.parse(new TextDecoder().decode(transitBody));
+    reserveTransitCorridors(city,transitData.routes);
+    await prepareNPCVehicles(fleet);
+    city.airfield=airfield;
+    ui.setLoading('Building the city',.74);
     await contextGate.wait();
     if(metro){physics=await DrivingPhysics.create(city,{meshBuildingIds,streaming:true,streamTunnels:mobile});await contextGate.wait();world=await createWorld(renderer,scene,city,{physics,read,mobile,waitForContext:contextGate.wait,warm:mesh=>graphics?.warm(mesh)??(()=>true),upload:mobile?undefined:function*(meshes,pace){if(graphics?.upload)yield* graphics.upload(meshes,pace);}});}
     else{const results=await Promise.all([DrivingPhysics.create(city,{meshBuildingIds}),createWorld(renderer,scene,city,{mobile,waitForContext:contextGate.wait})]);physics=results[0];world=results[1];}
     const streamer=world.streamer;
     const tireTracks=createTireTracks(scene,city,createTireSurfaceSampler(city,()=>Array.from(streamer?.loaded.values()??[],entry=>entry.tile)));
-    if(streamer){const arrival=mobile&&saved?saved:city.spawn;ui.setLoading('Streaming the neighborhood',.4);await streamer.ensureAround(arrival.x,arrival.z);}
+    if(streamer){const arrival=mobile&&saved?saved:city.spawn;ui.setLoading('Streaming the neighborhood',.81);await streamer.ensureAround(arrival.x,arrival.z);}
     await contextGate.wait();
     for(const mesh of world.buildingCollisions)physics.addStaticMesh(mesh.vertices,mesh.indices);
     physics.setCar(carId);
@@ -280,7 +278,7 @@ async function boot(){
     physics.world.step();
     // Desktop prewarms the metro GPS graph. Phones build it when a destination is selected.
     if(!mobile)routeGraph(city);
-    ui.setLoading('Opening the streets',.82);addLandmarkDetails(scene,city);const cityLandmarks=addCityLandmarkDetails(scene,city,(vertices,indices,boundary)=>physics!.addPlayingField(vertices,indices,boundary));prudential=addPrudentialCrown(scene,city);
+    ui.setLoading('Adding landmarks',.86);addLandmarkDetails(scene,city);const cityLandmarks=addCityLandmarkDetails(scene,city,(vertices,indices,boundary)=>physics!.addPlayingField(vertices,indices,boundary));prudential=addPrudentialCrown(scene,city);
     // Streamed tiles carry their own storefronts, facade depth, porches, parks and rooftops.
     const streetscape=metro?undefined:addStreetscape(scene,city);const facadeDetails=metro?undefined:addFacadeDetails(scene,city);const neighborhoodDetails=metro?undefined:addNeighborhoodDetails(scene,city);const park=addParkDetails(scene,city);const cityParks=metro?undefined:addCityParkDetails(scene,city,{mobile,detailed:()=>quality==='high',onShore:(vertices,indices)=>physics!.addStaticMesh(vertices,indices),onSolids:boxes=>{physics!.addParapets(boxes);}});const groundCover=createGroundCover(scene,city,world.streamer);const rooftops=metro?undefined:addRooftopDetails(scene,city);
     const constructionZones=planConstructionZones(city,{seed:crypto.getRandomValues(new Uint32Array(1))[0],transitRoutes:transitData.routes});
@@ -289,7 +287,7 @@ async function boot(){
     physics.setCar(carId);playerCar=createCar(carId);scene.add(playerCar.group);const bike=createBike();scene.add(bike.group);bike.group.visible=false;
     traffic=createTraffic(scene,city,physics,constructionZones,{deckDrawn:streamer?.deckDrawn,mobile,headlights:world.roadHeadlights,density:TRAFFIC_DENSITY[trafficDensity]});
     transit=createTransit(scene,city,physics,transitData,mobile);
-    const railData=await railRequest,rail=railData?createRailTracks(scene,city,physics,railData,{mobile}):undefined;
+    const rail=railData?createRailTracks(scene,city,physics,railData,{mobile}):undefined;
     flight=createHelicopterFlight(city,physics);const helicopter=createHelicopter();scene.add(helicopter.group);helicopter.group.visible=false;
     walker=createWalker(city,physics);const player=createPlayerModel(scene);player.group.visible=false;
     const streetLife=createStreetLife(scene,city,physics,constructionZones,{camera,poseHidden:!mobile,tiles:world.streamer,mobile,density:PEDESTRIAN_DENSITY[pedestrianDensity]});
@@ -565,6 +563,7 @@ async function boot(){
     // the car hidden (hood camera, reflection probe) and daytime variants now so
     // the lighting toggle never waits on shader compilation. An offscreen target
     // selects the same tone-mapping and color-space variants as the passes use.
+    ui.setLoading('Preparing lighting',.91);
     const switchedLights:THREE.Light[]=[];
     if(!mobile){
       scene.traverse(object=>{if(object instanceof THREE.PointLight||object instanceof THREE.SpotLight)switchedLights.push(object);});
@@ -585,6 +584,8 @@ async function boot(){
     }
     // Textures and vertex arrays of everything built so far go to the GPU now, not in the frame that first sees each (graphics.ts).
     if(!mobile)await contextGate.run(()=>{ensureGraphics();graphics!.prepare(scene);return graphics!.settlePrograms();});
+    ui.setLoading('Starting the engine',.97);
+    await soundReady;
     // Only start the persistent RAF loop after a valid first frame. A lost
     // context retries this frame without leaving a second animation loop behind.
     await contextGate.run(()=>new Promise<void>((resolve,reject)=>requestAnimationFrame(now=>{
@@ -592,7 +593,7 @@ async function boot(){
       try{ensureGraphics();warmNightPasses=!mobile;tick(now,false);resolve();}catch(error){reject(error);}
     })));
     initialGraphicsReady=true;
+    void assets.prune();
     ui.setReady();if(contextLosses)ui.setGraphicsRestored();requestAnimationFrame(tick);
   }catch(error){console.error(error);ui.setError(error instanceof Error?error.message:'Unable to prepare the drive. Reload to try again.');}
 }
-boot().catch(error=>{console.error(error);const host=document.querySelector('#interface');if(host)host.textContent='Unable to load Boston. Check your connection and reload.';});

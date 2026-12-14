@@ -31,10 +31,37 @@
     <meta name="twitter:image:alt" content="In-game desktop view of Drive Boston, with a car on Boston's streets." />
     <title>DriveBoston</title>
     <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%23233b3b'/%3E%3Cpath d='M18 48V16h15c16 0 16 16 2 16 17 0 17 16 0 16H18' fill='none' stroke='%23f3efdf' stroke-width='5'/%3E%3C/svg%3E" />
+    <link rel="stylesheet" href="/src/style.css" />
+    <script>
+      // A stale HTML document can point to a retired module after a deployment.
+      window.addEventListener('error', function (event) {
+        if (event.target instanceof HTMLScriptElement && event.target.type === 'module') {
+          function showRetry() {
+            document.getElementById('loading-copy').textContent = 'Game download interrupted. Please try again.';
+            document.getElementById('loading-retry').hidden = false;
+          }
+          if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', showRetry);
+          else showRetry();
+        }
+      }, true);
+    </script>
   </head>
   <body>
     <main id="scene" aria-label="Boston driving game"></main>
-    <div id="interface"><div style="position:absolute;inset:0;display:grid;place-items:center;background:#0a0f1c;color:#f3eee6;font-family:system-ui,sans-serif;font-weight:700;letter-spacing:.32em;font-size:13px" role="status">BOSTON &nbsp; / &nbsp; <span style="color:#f5a524">FREE DRIVE</span></div></div>
-    <script type="module" src="/src/main.ts"></script>
+    <div id="interface" class="not-started">
+    <section class="welcome" id="welcome" aria-label="Welcome to Boston">
+      <img class="welcome-scene" id="welcome-scene" src="./title-scene.jpg" alt="" aria-hidden="true"><div class="welcome-veil" id="welcome-veil" aria-hidden="true"></div><div class="welcome-shade" aria-hidden="true"></div>
+      <div class="welcome-top"><svg class="welcome-emblem" viewBox="0 0 120 120" role="img" aria-label="Boston Free Drive emblem"><circle cx="60" cy="60" r="55" fill="none" stroke="currentColor" stroke-width="5"/><g stroke="currentColor" stroke-width="3" stroke-linecap="round"><path d="M60 34 28 78M60 44 42 78M60 34l32 44M60 44l18 34"/></g><g stroke="#f3eee6" stroke-linecap="round" fill="none"><path d="M60 22v36M60 58 50 88M60 58l10 30" stroke-width="7"/><path d="M22 78h76" stroke-width="6"/></g></svg><div class="welcome-wordmark"><span>BOSTON</span><span class="welcome-slash">/</span><span class="welcome-accent">FREE DRIVE</span></div></div>
+      <div class="welcome-content"><div class="welcome-eyebrow">NO MISSIONS. NO TIMER.</div><h1>Boston.</h1><p class="welcome-description">Just the city, from the Pike to the Tobin. Pick a direction and drive.</p>
+        <div class="welcome-loader"><div class="loading-row"><span class="loading-copy" id="loading-copy" role="status">Loading Boston…</span><span class="loading-pct" id="loading-pct" aria-hidden="true">0%</span></div><div class="loading-track" id="loading-track" role="progressbar" aria-label="Loading Boston" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><div class="loading-progress" id="loading-progress"></div></div>
+          <button class="welcome-start" id="loading-retry" type="button" hidden onclick="location.reload()">Try again</button>
+          <div class="ready-row"><span class="ready-copy">Your car is ready.</span><button class="welcome-start" id="start-drive" disabled data-testid="start-drive">Start driving</button></div></div>
+        <div class="welcome-foot" id="welcome-foot">Single player / Keyboard, touch or gamepad</div>
+        <div class="previous-session hidden" id="previous-session"><button type="button" class="text-btn" id="copy-session-report">Copy previous session report</button><span id="session-copy-status" role="status"></span><textarea class="hidden" id="session-report" readonly rows="3" aria-label="Previous session report"></textarea></div></div>
+      <div class="welcome-tip"><span class="welcome-tip-count" id="welcome-tip-count">TIP 01 / 05</span><p id="welcome-tip">Storrow Drive overpasses are low. Box trucks get “Storrowed” every September.</p></div>
+      <div class="welcome-coordinate">42.3499° N &nbsp; 71.0773° W</div>
+    </section>
+    </div>
+    <script type="module" src="/src/startup.ts"></script>
   </body>
 </html>
