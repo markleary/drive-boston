@@ -69,6 +69,13 @@
    mode switch so they do not overlap the map, instruments, or touch controls. */
 .hint{flex-wrap:wrap;justify-content:center;max-width:calc(100vw - 32px);white-space:normal}
 .hint span{white-space:nowrap}
+/* Leave the rear bumper and brake lights visible between the instruments. */
+@media(min-width:1101px) and (min-aspect-ratio:5/4) and (pointer:fine){
+  #interface:not(.flying,.riding,.walking,.touch-enabled) .hint{
+    left:auto;right:188px;transform:none;width:max-content;max-width:calc(50vw - 20vh - 202px);
+    gap:7px 12px;justify-content:flex-end;
+  }
+}
 @media(pointer:coarse){.hint{top:144px;bottom:auto}}
 @media(max-width:1100px){.hint{top:144px;bottom:auto;width:max-content;max-width:calc(100vw - 380px);gap:7px 12px}}
 @media(max-width:700px){.hint{top:172px;max-width:calc(100vw - 32px);gap:7px 10px;padding:9px 11px}.toast{top:230px}}

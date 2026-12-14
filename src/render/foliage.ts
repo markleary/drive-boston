@@ -72,8 +72,10 @@ function leafTexture(species:number){
   // Small individual leaves form a dense, irregular branch silhouette rather
   // than an opaque geometric crown. Species share no copied bitmap artwork.
   const fall=SPECIES[species].autumn,family=fall?.family??species;
+  // Break up the edge of each spray, keeping its existing cutout and size.
+  const phase=species*2.37;
   for(let i=0;i<(fall?.count??(family===2?260:170));i++){
-    const angle=random()*Math.PI*2,r=Math.sqrt(random())*108,x=128+Math.cos(angle)*r,y=128+Math.sin(angle)*r;
+    const angle=random()*Math.PI*2,r=Math.sqrt(random())*(99+10*Math.sin(5*angle+phase)+7*Math.cos(3*angle-phase)),x=128+Math.cos(angle)*r,y=128+Math.sin(angle)*r;
     const size=family===2?4+random()*5:8+random()*10;
     c.save();c.translate(x,y);c.rotate(random()*Math.PI*2);
     c.fillStyle=`hsl(${SPECIES[species].hue+random()*22},${29+random()*24}%,${(fall?.brightness??30)+random()*23}%)`;
@@ -94,7 +96,10 @@ function leafTexture(species:number){
       }
     }
     else c.ellipse(0,0,size*(family===2?.5:.57),size,0,0,Math.PI*2);
-    c.fill();c.strokeStyle='#d4d99855';c.lineWidth=.65;c.beginPath();c.moveTo(0,-size*.7);c.lineTo(0,size*.7);c.stroke();c.restore();
+    c.fill();
+    // The shaded half and the midrib stay inside the leaf at every LOD.
+    c.fillStyle='#26302433';c.beginPath();c.ellipse(-size*.14,0,size*.15,size*.62,0,0,Math.PI*2);c.fill();
+    c.strokeStyle='#e0e7a96b';c.lineWidth=.8;c.beginPath();c.moveTo(0,-size*.7);c.lineTo(0,size*.7);c.stroke();c.restore();
   }
   return canvasTexture(canvas);
 }
@@ -109,7 +114,16 @@ function leafCards(species:number,lod:number){
     const width=[2.6,3.8,5.1][lod]*(s.cardWidth??(species===2?.85:1));
     const height=[2.4,3.5,4.8][lod]*(s.autumn?.family === 2 ? .77 : 1);
     const card=new THREE.PlaneGeometry(width,height),centre=new THREE.Vector3(x,y,z);
-    const euler=new THREE.Euler((random()-.5)*1.9,a,(random()-.5)*1.2);q.setFromEuler(euler);matrix.compose(centre,q,new THREE.Vector3(1,1,1));card.applyMatrix4(matrix);cards.push({card,centre});
+    const euler=new THREE.Euler((random()-.5)*1.9,a,(random()-.5)*1.2);q.setFromEuler(euler);matrix.compose(centre,q,new THREE.Vector3(1,1,1));card.applyMatrix4(matrix);
+    // Dappled light at the crown, cooler and darker under the canopy. Bake
+    // it into the shared vertices, including the matching cards in both LODs.
+    const pos=card.getAttribute('position'),tint=new Uint8Array(pos.count*3);
+    for(let k=0;k<pos.count;k++){
+      const h=THREE.MathUtils.clamp(.5+.5*(pos.getY(k)-s.height)/s.tall,0,1);
+      tint[3*k]=136+119*h;tint[3*k+1]=160+95*h;tint[3*k+2]=190+57*h;
+    }
+    card.setAttribute('color',new THREE.BufferAttribute(tint,3,true));
+    cards.push({card,centre});
   }
   return cards;
 }
@@ -146,15 +160,31 @@ function geometryFor(species:number,lod:number){
 }
 function leafMaterials(species:number){
   // Alpha-test cutouts keep subpixel leaves free of pale fringes at distance.
-  const material=new THREE.MeshStandardMaterial({map:leafTexture(species),color:SPECIES[species].color,roughness:.92,alphaTest:.42,side:THREE.DoubleSide});
+  const material=new THREE.MeshStandardMaterial({map:leafTexture(species),color:SPECIES[species].color,vertexColors:true,roughness:.92,alphaTest:.42,side:THREE.DoubleSide});
   material.forceSinglePass=true;
   const depth=new THREE.MeshDepthMaterial({map:material.map,alphaTest:material.alphaTest,side:THREE.DoubleSide,depthPacking:THREE.RGBADepthPacking});
   wind(material,true);wind(depth,true);
   return{material,depth};
 }
+/** Fine vertical fissures follow the UVs of both trunks and branches. */
+function barkTexture(){
+  const size=128,pixels=new Uint8Array(size*size*4),random=seeded(124);
+  const ridges=Float32Array.from({length:size},()=>random());
+  for(let y=0;y<size;y++)for(let x=0;x<size;x++){
+    const v=y/size*Math.PI*2,offset=Math.sin(v*2+x*.2)+.7*Math.sin(v*5+x*.1);
+    const u=x+offset,i=Math.floor(u),f=u-i;
+    const ridge=ridges[(i+size)%size]*(1-f)+ridges[(i+size+1)%size]*f;
+    const value=63+ridge*52+random()*20;
+    pixels.set([value+11,value,value-12,255],(y*size+x)*4);
+  }
+  const map=new THREE.DataTexture(pixels,size,size);
+  map.name='Bark';map.colorSpace=THREE.SRGBColorSpace;map.wrapT=map.wrapS=THREE.RepeatWrapping;
+  map.repeat.y=3;map.generateMipmaps=true;map.minFilter=THREE.LinearMipmapLinearFilter;map.magFilter=THREE.LinearFilter;
+  map.needsUpdate=true;return map;
+}
 function assets(){
   if(resources)return resources;
-  const bark=new THREE.MeshStandardMaterial({color:'#665949',roughness:.98});wind(bark);
+  const bark=new THREE.MeshStandardMaterial({map:barkTexture(),roughness:.98});wind(bark);
   resources={bark,leaves:[],geometries:[]};return resources;
 }
 

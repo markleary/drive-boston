@@ -1,5 +1,7 @@
 import * as THREE from 'three';
 import {registerContextTexture} from './context-resources.ts';
+import type {PhysicsVehicleState} from '../physics/vehicle.ts';
+import {PLAYER_CARS} from '../simulation/player-cars.ts';
 
 // Cover the local fleet and most of the fog range around the observer.
 const CELL_SIZE=24, GRID_SIZE=80, SLOTS=16;
@@ -25,6 +27,11 @@ export function createRoadHeadlights(fleet:number){
   const poseTexture=new THREE.DataTexture(poses,3,capacity,THREE.RGBAFormat,THREE.FloatType);
   const origin=new THREE.Vector2();
   const enabled={value:false};
+  // The player's tyre contact plane, with the footprint in the two axes' w
+  // components. A negative origin.w disables it when riding or overturned.
+  const playerOrigin=new THREE.Vector4(0,0,0,-1),playerRight=new THREE.Vector4(),playerForward=new THREE.Vector4();
+  const playerCovered={value:false};
+  const orientation=new THREE.Matrix4(),rotation=new THREE.Quaternion();
   const upload=()=>{cellTexture.needsUpdate=true;poseTexture.needsUpdate=true;};
   upload();
 
@@ -37,6 +44,10 @@ export function createRoadHeadlights(fleet:number){
       shader.uniforms.roadHeadlightCells={value:cellTexture};
       shader.uniforms.roadHeadlightPoses={value:poseTexture};
       shader.uniforms.roadHeadlightOrigin={value:origin};
+      shader.uniforms.playerOrigin={value:playerOrigin};
+      shader.uniforms.playerRight={value:playerRight};
+      shader.uniforms.playerForward={value:playerForward};
+      shader.uniforms.playerCovered=playerCovered;
       shader.vertexShader='varying vec3 vHeadlightRoadPosition;\n'+shader.vertexShader.replace('#include <project_vertex>',`
         #include <project_vertex>
         vec4 roadPosition=vec4(transformed,1.0);
@@ -54,6 +65,15 @@ export function createRoadHeadlights(fleet:number){
         uniform sampler2D roadHeadlightCells;
         uniform highp sampler2D roadHeadlightPoses;
         uniform vec2 roadHeadlightOrigin;
+        uniform vec4 playerOrigin, playerRight, playerForward;
+        uniform bool playerCovered;
+
+        float lowBeam(float along,float across,float height){
+          float edge=${BEAM_EDGE}+along*${BEAM_SPREAD};
+          float beam=1.0-smoothstep(edge*0.25,edge,across);
+          float falloff=smoothstep(0.0,4.0,along)*(1.0-smoothstep(8.0,${BEAM_LENGTH}.0,along));
+          return beam*falloff*(1.0-smoothstep(0.35,${BEAM_HEIGHT},height));
+        }
 
         float roadHeadlightIrradiance(vec3 position) {
           ivec2 cell=ivec2(floor(position.xz/${CELL_SIZE}.0-roadHeadlightOrigin));
@@ -75,10 +95,7 @@ export function createRoadHeadlights(fleet:number){
             float height=abs(dot(delta,cross(forward,right)));
             if(height>=${BEAM_HEIGHT}) continue;
             float across=abs(abs(dot(delta,right))-nose.w);
-            float edge=${BEAM_EDGE}+along*${BEAM_SPREAD};
-            float beam=1.0-smoothstep(edge*0.25,edge,across);
-            float falloff=smoothstep(0.0,4.0,along)*(1.0-smoothstep(8.0,${BEAM_LENGTH}.0,along));
-            light+=beam*falloff*(1.0-smoothstep(0.35,${BEAM_HEIGHT},height));
+            light+=lowBeam(along,across,height);
           }
           return light;
         }
@@ -87,6 +104,31 @@ export function createRoadHeadlights(fleet:number){
           float headlight=roadHeadlightIrradiance(vHeadlightRoadPosition);
           outgoingLight+=diffuseColor.rgb*vec3(2.5,2.32,2.02)*headlight;
         }
+        // Project onto the pavement itself. A shadow card could clip the
+        // crown, float beside a crest or follow the car through a jump.
+        vec3 toRoad=vHeadlightRoadPosition-playerOrigin.xyz;
+        bool lampsOn=roadHeadlightsEnabled || playerCovered;
+        if(playerOrigin.w>=0.0 && dot(toRoad,toRoad)<(lampsOn?1681.0:36.0)){
+          float x=abs(dot(toRoad,playerRight.xyz)), z=dot(toRoad,playerForward.xyz);
+          float height=abs(dot(toRoad,cross(playerForward.xyz,playerRight.xyz)));
+          if(lampsOn && z>playerForward.w){
+            // The player also has real spots for nearby objects. Carry their
+            // footprint down the road and keep it visible in hood view.
+            float light=lowBeam(z-playerForward.w,abs(x-0.68*playerRight.w),height);
+            outgoingLight+=diffuseColor.rgb*vec3(1.85,1.73,1.52)*light;
+          }
+          if(abs(z)<playerForward.w+1.4 && x<2.0){
+            float contact=1.0-smoothstep(0.07,0.52,height);
+            vec2 edge=vec2(x,abs(z))-vec2(playerRight.w,playerForward.w);
+            float rim=length(max(edge+0.32,vec2(0.0)));
+            outgoingLight*=1.0-0.56*contact*(1.0-smoothstep(0.0,0.72,rim));
+            if(lampsOn && z < -playerForward.w){
+              vec2 spill=vec2((x-0.68*playerRight.w)*1.4, -z-playerForward.w-0.32);
+              float tail=1.0-smoothstep(0.0,1.0,dot(spill,spill));
+              outgoingLight+=diffuseColor.rgb*vec3(0.48,0.014,0.007)*tail*contact*playerOrigin.w;
+            }
+          }
+        }
         #include <opaque_fragment>
       `);
     };
@@ -94,6 +136,19 @@ export function createRoadHeadlights(fleet:number){
 
   return {
     apply,
+    setPlayer(state:PhysicsVehicleState|null,covered=false){
+      playerOrigin.w=-1;
+      playerCovered.value=covered;
+      if(!state)return;
+      const e=orientation.makeRotationFromQuaternion(rotation.copy(state.rotation)).elements;
+      if(e[5]<.7)return;
+      const car=PLAYER_CARS[state.carId];
+      const drop=.08+(car.wheelRadius+car.rearWheelRadius)*.5+
+        (state.suspension[0]+state.suspension[1]+state.suspension[2]+state.suspension[3])*.25;
+      playerOrigin.set(state.x-drop*e[4],state.y-drop*e[5],state.z-drop*e[6],state.braking?1:.18);
+      playerRight.set(e[0],e[1],e[2],state.halfWidth);
+      playerForward.set(e[8],e[9],e[10],state.halfLength);
+    },
     setNight(night:boolean){
       // Publish the last simulation step even when the settings menu is paused.
       if(night&&!enabled.value)upload();

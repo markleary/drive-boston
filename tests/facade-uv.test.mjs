@@ -17,6 +17,24 @@ test('named church spires keep masonry instead of inheriting office-tower materi
   }
 });
 
+test('raised Boylston walls keep entire windows between their corners, footings and roofs',async()=>{
+  const city=await loadMetroCity({tiles:['-1_0']});
+  for(const id of ['BOS-BLFJI-QKNLT-PC9BC','BOS-OUKU7-IM2S4-4515E']){
+    const b=city.buildings.find(record=>record.id===id),data=city.geometry.get(id);
+    const grid=windowGrid(facadeStyleFor(b)),{position,uv,facadeTop}=tileShellGeometry(data,b,false).attributes;
+    assert.deepEqual(position.array,expandTriangles(data.positions,data.facade),'surveyed shell must not move');
+    assert.ok(facadeTop.array.includes(6),'main faces must have two full window rows');
+    for(let i=0;i<uv.count;i++){
+      assert.ok(uv.getY(i)===0||uv.getY(i)===1,'two complete floors from actual wall base to roof');
+      const u=uv.getX(i)*6;
+      if(facadeTop.getX(i)===0){assert.ok(!insideWindow(grid,u,grid.rows[0]-.5,0),'short returns stay solid');continue;}
+      assert.ok(Math.abs(u/grid.spacing-Math.round(u/grid.spacing))*grid.spacing<(grid.spacing-grid.width)/2,'corner lies in a masonry pier');
+    }
+    const ordinary=tileShellGeometry(data,{...b,kind:'house'},false);
+    assert.ok(ordinary.attributes.facadeTop.getX(0)>6,'explicit use retains ordinary wall mapping');
+  }
+});
+
 test('Lowell and Summer Street facades use wall eaves rather than the roof peak as their window limit',async()=>{
   const city=await loadMetroCity({tiles:['-3_-5','-4_-5']});
   prepareNeighborhoodArchitecture(city);

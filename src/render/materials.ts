@@ -1,9 +1,10 @@
 import * as THREE from 'three';
 import type { Building, LightingMode } from '../types';
 import { architectureFor } from './neighborhood-profiles.ts';
-import { applyWindowInteriors, interiorLighting, setInteriorLighting, windowGrid } from './window-interiors.ts';
+import { applyWindowInteriors, interiorLighting, setInteriorLighting, windowGrid, windowRowFits } from './window-interiors.ts';
 import { isReligiousBuilding } from '../simulation/building-identities.ts';
 import { createHouseMaterials, type HouseMaterials } from './house-materials.ts';
+import { createRoadMaterials } from './road-materials.ts';
 
 export interface FacadeStyle {
   id:string; base:string; kind:'brick'|'stone'|'panel'|'wood'; detail:'brick'|'arched'|'brownstone'|'classical'|'terracotta'|'loft'|'office'|'modern'|'gothic'|'clapboard';
@@ -27,6 +28,9 @@ export const FACADE_STYLES:FacadeStyle[]=[
 ];
 /** facadeStyleIndex of every generated northern house: they share the palette-tinted house material (house-materials.ts), not a FACADE_STYLES entry. */
 export const HOUSE_FACADE=FACADE_STYLES.length;
+function footprintArea(p:Building['footprint']){
+  return Math.abs(p.reduce((sum,a,i)=>{const b=p[(i+1)%p.length];return sum+a[0]*b[1]-b[0]*a[1];},0))/2;
+}
 export function facadeStyleIndex(building?:Building):number {
   if(!building)return 0;
   if(building.houseStyle)return HOUSE_FACADE;
@@ -34,7 +38,7 @@ export function facadeStyleIndex(building?:Building):number {
   // Landmark Trinity is separately assigned its authored masonry.
   if(isReligiousBuilding(building))return 10;
   const profile=architectureFor(building);if(profile)return 11+profile.palette;
-  const p=building.footprint,area=Math.abs(p.reduce((sum,a,i)=>{const b=p[(i+1)%p.length];return sum+a[0]*b[1]-b[0]*a[1];},0))/2;
+  const area=footprintArea(building.footprint);
   const n=hash(building.id);
   if(building.height>65)return [7,8,9][n%3];
   if(building.height>36)return [3,4,7,8,7][n%5];
@@ -43,6 +47,38 @@ export function facadeStyleIndex(building?:Building):number {
   return [0,0,1,2,3,5][n%6];
 }
 export const facadeStyleFor=(building:Building)=>FACADE_STYLES[facadeStyleIndex(building)]??FACADE_STYLES[11];
+
+/** A few compact pavilions have a raised wall above the first sill and a
+ * full two storeys of wall above that. Start the bays at the actual wall,
+ * and fit both floors to it. Never stretch a single storey into two. */
+function fitRaisedBays(b:Building,geometry:THREE.BufferGeometry){
+  if(b.height>8||b.height<5.4||b.landmark||b.houseStyle||b.kind||b.amenity)return;
+  const area=footprintArea(b.footprint);
+  if(area>36)return;
+  const style=facadeStyleFor(b),grid=windowGrid(style);
+  if(style.detail==='gothic'||area<grid.spacing**2)return;
+  const {position:p,uv,facadeTop}=geometry.attributes;
+  let bottom=Infinity,top=-Infinity;
+  for(let i=0;i<p.count;i++){bottom=Math.min(bottom,p.getY(i));top=Math.max(top,p.getY(i));}
+  const h=top-bottom;
+  if(h<5.4||windowRowFits(grid,grid.rows[1],h)||bottom-(b.baseElevation??0)<=grid.rows[0]-grid.height/2)return;
+  // Only extruded quads: each triangle must span both levels and have two
+  // horizontal coordinates. Keep the ordinary mapping on complex shells.
+  for(let i=0;i<p.count;i+=3){
+    const u=[uv.getX(i),uv.getX(i+1),uv.getX(i+2)],y=[p.getY(i),p.getY(i+1),p.getY(i+2)];
+    if(new Set(u).size!==2||Math.min(...y)!==bottom||Math.max(...y)!==top||new Set(y).size!==2)return;
+  }
+  for(let i=0;i<p.count;i+=3){
+    const u0=uv.getX(i),u1=uv.getX(i+1),u2=uv.getX(i+2),lo=Math.min(u0,u1,u2),span=Math.max(u0,u1,u2)-lo;
+    const bays=span*6<grid.width+.3?0:Math.round(span*grid.columns);
+    // A short return uses the plain wall finish with continuous masonry UVs.
+    for(let j=i;j<i+3;j++){
+      const u=uv.getX(j);
+      uv.setXY(j,bays?(u-lo)/span*bays/grid.columns:u,(p.getY(j)-bottom)/h);
+      facadeTop.setX(j,bays?6:0);
+    }
+  }
+}
 
 /** Re-project each coherent wall orientation from a local building origin.
  * The source GLB used each triangle's normal with absolute district coordinates;
@@ -76,9 +112,10 @@ export function stabilizeFacadeUVs(geometry:THREE.BufferGeometry,building?:Build
     if(!orientation){orientation={nx:t.nx,nz:t.nz};orientations.push(orientation);}
     for(let j=0;j<3;j++){
       const i=t.i+j;
-      uv.setXY(i,((p.getX(i)-origin[0])*orientation.nz-(p.getZ(i)-origin[1])*orientation.nx)/6,(p.getY(i)-(building?.baseElevation??0)-(profile?.raisedBase??0))/(profile?profile.floorHeight*2:6));
+      uv.setXY(i,((p.getX(i)-origin[0])*orientation.nz-(p.getZ(i)-origin[1])*orientation.nx)/6,(p.getY(i)-(building?.baseElevation??0)-(profile?.raisedBase??0))/verticalScale);
     }
   }
+  if(building&&!profile)fitRaisedBays(building,geometry);
   uv.needsUpdate=true;geometry.userData.facadeUV={orientations:orientations.length,triangles:triangles.length,origin};
   return geometry;
 }
@@ -148,12 +185,14 @@ function architecturalFacade(style:FacadeStyle,seed:number,mobile=false){
     const course=style.kind==='brick'?8:style.detail==='gothic'?16:style.detail==='brownstone'?24:32;
     const block=style.kind==='brick'?512/24:style.detail==='terracotta'?64:96;
     for(let y=0;y<512;y+=course)for(let col=-1;col<Math.ceil(512/block);col++){
-      const x=col*block+(Math.floor(y/course)%2)*block/2,v=Math.floor(126+random()*5);
-      c.fillStyle=random()>.5?`rgba(235,221,197,${.025+random()*.075})`:`rgba(29,26,23,${.025+random()*.09})`;
+      const x=col*block+(Math.floor(y/course)%2)*block/2,v=Math.floor(123+random()*10);
+      c.fillStyle=random()>.5?`rgba(235,209,177,${.025+random()*.095})`:`rgba(35,24,20,${.025+random()*.13})`;
       c.fillRect(x+1,y+1,block-1,course-1);
-      c.fillStyle=style.kind==='brick'?'#d2c2a536':'#463f3730';c.fillRect(x,y,block,.75);c.fillRect(x,y,.65,course);
+      // Recessed mortar with a thin light-catching arris on each block.
+      c.fillStyle=style.kind==='brick'?'#d2c2a548':'#463f374d';c.fillRect(x,y,block,.95);c.fillRect(x,y,.8,course);
+      c.fillStyle=style.kind==='brick'?'#261a1940':'#fdf4d932';c.fillRect(x+1,y+1,block-1,1);
       b.fillStyle=`rgb(${v},${v},${v})`;b.fillRect(x+1,y+1,block-1,course-1);
-      b.fillStyle='#797979';b.fillRect(x,y,block,.7);b.fillRect(x,y,.7,course);
+      b.fillStyle='#4e4e4e';b.fillRect(x,y,block,1);b.fillRect(x,y,1,course);
     }
   }else{
     for(let row=0;row<2;row++){
@@ -194,11 +233,30 @@ function architecturalFacade(style:FacadeStyle,seed:number,mobile=false){
     // Masonry depth is real geometry. The relief map stays flat across panes
     // and surrounds so glossy windows retain a stable, planar reflection.
     b.fillStyle='#808080';b.fillRect(x-13,y-15,w+26,h+30);
-    c.fillStyle='#1c2424';
-    if(arched||pointed){opening(c);c.fill();}else c.fillRect(x-4,y-4,w+8,h+9);
-    if(style.detail!=='modern'&&!arched&&!pointed){
-      c.fillStyle=style.trim;c.fillRect(x-7,y-9,w+14,6);c.fillRect(x-8,y+h+3,w+16,7);
-      c.fillStyle='#201f1c55';c.fillRect(x-7,y+h+10,w+14,3);
+    if(arched||pointed){
+      // Segmented stone archivolt and a keystone. The inner half of the
+      // stroke will be covered by the glass, leaving the grid unchanged.
+      c.save();c.lineJoin='round';opening(c);
+      c.strokeStyle='#231e1bb0';c.lineWidth=22;c.stroke();
+      c.strokeStyle=style.trim;c.lineWidth=19;c.stroke();
+      c.setLineDash([1.25,16]);c.strokeStyle='#3d352e9c';c.stroke();c.restore();
+      c.fillStyle='#e5d9bb';c.fillRect(x+w/2-6,y-14,12,16);
+    }else{
+      c.fillStyle='#1c2424';c.fillRect(x-4,y-4,w+8,h+9);
+      if(style.detail!=='modern'){
+        c.fillStyle=style.trim;c.fillRect(x-7,y-11,w+14,8);
+        c.fillStyle='#ffefd888';c.fillRect(x-7,y-11,w+14,1.5);
+      }
+    }
+    if(style.detail!=='modern'){
+      // Sill contact shade and rain streaks stay visible on streets beyond
+      // the budget for projecting trim. Kept out of the plain gable map.
+      c.fillStyle=style.trim;c.fillRect(x-10,y+h+3,w+20,8);
+      c.fillStyle='#ffefd88a';c.fillRect(x-10,y+h+3,w+20,2);
+      const shade=c.createLinearGradient(0,y+h+11,0,y+h+24);
+      shade.addColorStop(0,'#1c1714af');shade.addColorStop(.28,'#2c231d55');shade.addColorStop(1,'#382f2500');
+      c.fillStyle=shade;c.fillRect(x-9,y+h+11,w+18,13);
+      c.fillStyle='#473a2a20';c.fillRect(x-6,y+h+12,4,23);c.fillRect(x+w+2,y+h+12,3,18);
     }
     for(const ctx of [c,e,r]){ctx.save();opening(ctx);ctx.clip();}
     const sky=c.createLinearGradient(x,y,x+w*.08,y+h);
@@ -233,7 +291,7 @@ function architecturalFacade(style:FacadeStyle,seed:number,mobile=false){
     for(let i=1;i<gx;i++)for(const ctx of [c,e,r])ctx.fillRect(x+i*w/gx-1.5,y,3,h);
     for(let i=1;i<gy;i++)for(const ctx of [c,e,r])ctx.fillRect(x,y+i*h/gy-1.5,w,3);
     for(const ctx of [c,e,r])ctx.restore();
-    if(arched||pointed){c.strokeStyle=style.trim;c.lineWidth=8;opening(c);c.stroke();}
+    if(arched||pointed){c.strokeStyle='#28231e';c.lineWidth=4;opening(c);c.stroke();}
   }
   // Paint every facade with the same grid, then keep smaller sources on mobile.
   // Resizing the actual canvases saves both source pixels and GPU mip storage;
@@ -242,7 +300,7 @@ function architecturalFacade(style:FacadeStyle,seed:number,mobile=false){
     const reduced=makeCanvas(256);reduced.ctx.drawImage(source,0,0,256,256);
     source.width=source.height=256;source.getContext('2d')!.drawImage(reduced.canvas,0,0);
   }
-  const material=new THREE.MeshStandardMaterial({map:canvasTexture(canvas,true),bumpMap:reliefTexture(relief),bumpScale:style.kind==='panel'?0:.006,roughnessMap:reliefTexture(rough),roughness:.94,metalness:0,envMapIntensity:1.5,emissiveMap:canvasTexture(glow,true),emissive:0xffffff,emissiveIntensity:.008});
+  const material=new THREE.MeshStandardMaterial({map:canvasTexture(canvas,true),bumpMap:reliefTexture(relief),bumpScale:style.kind==='panel'?0:.18,roughnessMap:reliefTexture(rough),roughness:.94,metalness:0,envMapIntensity:1.5,emissiveMap:canvasTexture(glow,true),emissive:0xffffff,emissiveIntensity:.008});
   material.name=style.id;material.userData.facadeStyle=style;
   // Rooms behind the glass up close; the painted glazing and night glow remain
   // the filtered far-distance look.
@@ -251,7 +309,11 @@ function architecturalFacade(style:FacadeStyle,seed:number,mobile=false){
 
 function curtainWall(){
   const {canvas,ctx}=makeCanvas();const sky=ctx.createLinearGradient(0,0,100,512);
-  sky.addColorStop(0,'#638595');sky.addColorStop(.45,'#466879');sky.addColorStop(1,'#253e51');ctx.fillStyle=sky;ctx.fillRect(0,0,512,512);
+  sky.addColorStop(0,'#496671');sky.addColorStop(.18,'#618598');sky.addColorStop(.65,'#456778');sky.addColorStop(1,'#324d61');ctx.fillStyle=sky;ctx.fillRect(0,0,512,512);
+  // The dark spandrel glass hides each floor slab behind the curtain wall.
+  ctx.fillStyle='#1024364d';ctx.fillRect(0,0,512,63);ctx.fillRect(0,487,512,25);
+  ctx.fillStyle='#16283299';ctx.fillRect(0,62,512,3);
+  ctx.fillStyle='#bed2dd66';ctx.fillRect(0,65,512,2);
   ctx.fillStyle='#98afba';ctx.fillRect(0,0,2,512);ctx.fillRect(0,0,512,2);
   ctx.fillStyle='#1e3445';ctx.fillRect(510,0,2,512);ctx.fillRect(0,510,512,2);
   const map=canvasTexture(canvas,true);map.repeat.set(6/3.1,6/4.05);
@@ -261,16 +323,21 @@ function curtainWall(){
 export function paving() {
   const { canvas, ctx } = makeCanvas();
   const random = seeded(311);
-  ctx.fillStyle = '#918f83'; ctx.fillRect(0, 0, 512, 512);
+  ctx.fillStyle = '#686761'; ctx.fillRect(0, 0, 512, 512);
   for (let y = 0; y < 512; y += 128) for (let x = 0; x < 512; x += 128) {
-    const v = Math.floor(151 + random() * 15);
-    ctx.fillStyle = `rgb(${v + 5},${v + 3},${v - 5})`;
-    ctx.fillRect(x + 1, y + 1, 126, 126);
-    ctx.fillStyle = '#e7dfc430'; ctx.fillRect(x + 2, y + 2, 124, 1);
-    ctx.fillStyle = '#4f50452b'; ctx.fillRect(x + 126, y + 2, 1, 124);
+    const v = Math.floor(149 + random() * 18);
+    ctx.fillStyle = `rgb(${v + 6},${v + 3},${v - 5})`;
+    ctx.fillRect(x + .7, y + .7, 126.6, 126.6);
+    // Smooth trowelled border around a broom-finished centre.
+    ctx.fillStyle = '#e7dfc439'; ctx.fillRect(x+2,y+2,124,124);
+    ctx.fillStyle = '#49494528'; ctx.fillRect(x+5,y+5,118,118);
+    for (let line = 6; line < 122; line += 2) {
+      ctx.fillStyle = random() > .5 ? '#faf3dd0c' : '#45443a0b';
+      ctx.fillRect(x+6,y+line,116,1);
+    }
   }
   for (let i = 0; i < 18000; i++) {
-    ctx.fillStyle = random() > .5 ? '#f2e9ce13' : '#333a3012';
+    ctx.fillStyle = random() > .5 ? '#f2e9ce2a' : '#333a3026';
     ctx.fillRect(random() * 512, random() * 512, 1 + random(), 1);
   }
   const map = canvasTexture(canvas, true);
@@ -283,10 +350,15 @@ export function paving() {
  * 20 by 10 cm bricks at the seven-metre repeat of parkSurface UVs. */
 export function brickPaving(){
   const {canvas,ctx}=makeCanvas(),random=seeded(523),bw=512/35,bh=bw/2;
-  ctx.fillStyle='#b4a894';ctx.fillRect(0,0,512,512);
-  for(let row=0;row*bh<512;row++)for(let col=-1;col*bw<512;col++){
-    const x=col*bw+(row%2?bw/2:0),y=row*bh,v=random();
-    ctx.fillStyle=`rgb(${Math.round(136+v*34)},${Math.round(82+v*22)},${Math.round(64+v*16)})`;ctx.fillRect(x+.8,y+.8,bw-1.6,bh-1.6);
+  ctx.fillStyle='#63564b';ctx.fillRect(0,0,512,512);
+  for(let row=0;row<70;row++)for(let col=0;col<35;col++){
+    const x=col*bw+(row%2?bw/2:0),y=row*bh,v=random(),oxide=random();
+    const clay=`rgb(${Math.round(127+v*48+oxide*8)},${Math.round(75+v*32+oxide*14)},${Math.round(59+v*21+oxide*10)})`;
+    // A bond crossing the UV seam keeps its colour on both halves.
+    for(let left=x;left+bw>0;left-=512){
+      ctx.fillStyle=clay;ctx.fillRect(left+.36,y+.36,bw-.72,bh-.72);
+      ctx.fillStyle='#f0ccaa50';ctx.fillRect(left+.7,y+.36,bw-1.4,.75);
+    }
   }
   for(let i=0;i<6000;i++){ctx.fillStyle=random()>.5?'#f0e3c814':'#2a201c16';ctx.fillRect(random()*512,random()*512,1,1);}
   return new THREE.MeshStandardMaterial({map:canvasTexture(canvas,true),roughness:.95});
@@ -298,15 +370,29 @@ function roofFinish(){
   // Fine gravel over weathered bituminous courses. Source roof UVs are already
   // six metres per repeat, so this does not alter measured roof shape or scale.
   for(let row=0;row<4;row++){
-    c.fillStyle=row%2?'#343b3804':'#dbd4b404';c.fillRect(0,row*128,512,128);
-    c.fillStyle='#29332e0a';c.fillRect(0,row*128,512,1);
+    const y=row*128,joint=48+Math.floor(random()*416);
+    c.fillStyle=row%2?'#343b3812':'#dbd4b40b';c.fillRect(0,y,512,128);
+    c.fillStyle='#20241d73';c.fillRect(0,y,512,2);c.fillRect(joint,y,2,128);
+    c.fillStyle='#d5cdb636';c.fillRect(0,y+2,512,1);c.fillRect(joint+2,y,1,128);
+    b.fillStyle='#565656';b.fillRect(0,y,512,2);b.fillRect(joint,y,2,128);
   }
   for(let i=0;i<24000;i++){
     const x=random()*512,y=random()*512,v=95+Math.floor(random()*50),size=random()>.93?2:1;
     c.fillStyle=`rgba(${v+5},${v+5},${v},.24)`;c.fillRect(x,y,size,size);
     b.fillStyle=random()>.5?'#858585':'#7b7b7b';b.fillRect(x,y,size,size);
   }
-  return new THREE.MeshStandardMaterial({map:canvasTexture(canvas,true),roughness:.96,bumpMap:reliefTexture(relief),bumpScale:.003});
+  const roof=new THREE.MeshStandardMaterial({map:canvasTexture(canvas,true),roughness:.96,bumpMap:reliefTexture(relief),bumpScale:.15});
+  // Vary gravel age from one roof deck to the next, even in helicopter views
+  // too far away to resolve the aggregate. Shared vertices on adjoining survey
+  // triangles agree at each elevation without adding attributes to the tiles.
+  roof.onBeforeCompile=shader=>{
+    const pars='#include <common>\nvarying float vRoofTone;';
+    shader.vertexShader=shader.vertexShader.replace('#include <common>',pars).replace('#include <begin_vertex>',`#include <begin_vertex>
+      vec2 age=abs(fract(position.y*vec2(0.107,0.239))-0.5);
+      vRoofTone=0.64+dot(age,vec2(0.92,0.52));`);
+    shader.fragmentShader=shader.fragmentShader.replace('#include <common>',pars).replace('#include <map_fragment>','#include <map_fragment>\ndiffuseColor.rgb*=vRoofTone;');
+  };
+  return roof;
 }
 
 export function createMaterials(mobile=false) {
@@ -315,37 +401,12 @@ export function createMaterials(mobile=false) {
   const library = landmarkMasonry('#a99b83',25,32);
   const church = landmarkMasonry('#907258',22,24);
   const roof = roofFinish();
-  const { canvas: asphaltCanvas, ctx } = makeCanvas();
-  const rand = seeded(17);
-  ctx.fillStyle = '#414749'; ctx.fillRect(0, 0, 512, 512);
-  // Fine aggregate and faded repairs stay quiet at driving speed.
-  for (let i = 0; i < 36; i++) {
-    const x = rand() * 512, y = rand() * 512, radius = 30 + rand() * 90;
-    const stain = ctx.createRadialGradient(x, y, 0, x, y, radius);
-    stain.addColorStop(0, rand() > .5 ? '#c2bca40b' : '#10171917');
-    stain.addColorStop(1, '#333a3b00');
-    ctx.fillStyle = stain; ctx.fillRect(x - radius, y - radius, radius * 2, radius * 2);
-  }
-  for (let i = 0; i < 48000; i++) {
-    ctx.fillStyle = rand() > .54 ? '#cac9b718' : '#0b13181e';
-    ctx.fillRect(rand() * 512, rand() * 512, rand() > .96 ? 2 : 1, 1);
-  }
-  ctx.strokeStyle = '#222b2d45'; ctx.lineWidth = .65;
-  for (let i = 0; i < 4; i++) {
-    let x = rand() * 512, y = rand() * 512;
-    ctx.beginPath(); ctx.moveTo(x, y);
-    for (let j = 0; j < 5; j++) { x += (rand() - .45) * 24; y += 7 + rand() * 14; ctx.lineTo(x, y); }
-    ctx.stroke();
-  }
-  const asphalt = new THREE.MeshStandardMaterial({ map: canvasTexture(asphaltCanvas, true), roughness: .97 });
+  const roads = createRoadMaterials(mobile,seeded(17));
   const sidewalk = paving();
   const brick = brickPaving();
-  const curb = new THREE.MeshStandardMaterial({ color: '#a9a89b', roughness: .94 });
-  const paint = new THREE.MeshStandardMaterial({ color: '#dbd7c4', roughness: .94 });
-  const yellow = new THREE.MeshStandardMaterial({ color: '#c6a850', roughness: .94 });
   // Northern house paint and roofs are painted on first use (a northern tile streaming in).
   let houseMaterials: HouseMaterials | undefined, lighting: LightingMode = 'golden';
-  return { facades, glass, library, church, roof, asphalt, sidewalk, brick, curb, paint, yellow,
+  return { facades, glass, library, church, roof, ...roads, sidewalk, brick,
     houses() { if (!houseMaterials) { houseMaterials = createHouseMaterials(mobile); houseMaterials.facade.emissiveIntensity = lighting === 'night' ? .78 : .008; } return houseMaterials; },
     setLighting(mode: LightingMode) { lighting = mode; setInteriorLighting(mode); for (const m of facades) m.emissiveIntensity = mode === 'night' ? .78 : .008; if (houseMaterials) houseMaterials.facade.emissiveIntensity = mode === 'night' ? .78 : .008; },
     interiors() { const v = interiorLighting.value; return { styles: facades.filter(m => m.userData.windowInteriors).length, glow: v.x, litFraction: v.y, daylight: v.z }; },

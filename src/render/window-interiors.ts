@@ -64,6 +64,7 @@ uniform vec2 interiorBars; // mullion counts across and up
 uniform vec3 interiorLighting;
 varying vec3 vInteriorWorld;
 varying float vFacadeTop;
+flat varying float vRoomSeed;
 uniform sampler2D interiorWallMap;
 float interiorHash(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);}
 `;
@@ -71,6 +72,9 @@ float interiorHash(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453
 const GLSL_VERTEX=/* glsl */`
 #include <project_vertex>
 vInteriorWorld=(modelMatrix*vec4(transformed,1.0)).xyz;
+// Neighboring facades with the same material need not share light switches,
+// blinds and furnishings. Quantize once per vertex, never per screen pixel.
+vRoomSeed=mod(floor(facadeTop*10.0),997.0);
 vFacadeTop=facadeTop;
 `;
 
@@ -107,12 +111,12 @@ const GLSL_FRAGMENT=/* glsl */`
   // so up close it is cleared across the whole window rather than blended.
   float region=smoothstep(winW*0.5+0.05+aa,winW*0.5+0.05-aa,abs(du))*smoothstep(winH*0.5+0.05+aa,winH*0.5+0.05-aa,abs(dv))*near;
   // Rooms span whole window bays so partitions always meet masonry piers.
-  float floorIdx=floor(tile.y/3.0);
-  float f1=interiorHash(vec2(floorIdx,interiorRooms.x)),f2=interiorHash(vec2(interiorRooms.x*1.7,floorIdx));
+  float floorIdx=floor(tile.y/3.0),floorKey=floorIdx+vRoomSeed;
+  float f1=interiorHash(vec2(floorKey,interiorRooms.x)),f2=interiorHash(vec2(interiorRooms.x*1.7,floorKey));
   float bays=mix(interiorRooms.y,interiorRooms.z,step(0.5,f1));
   float phase=floor(f2*bays);
   float gridU=tile.x/spacing,roomU=(gridU+phase)/bays;
-  vec2 roomId=vec2(floor(roomU),floorIdx);
+  vec2 roomId=vec2(floor(roomU),floorKey);
   float lit=step(1.0-interiorLighting.y,interiorHash(roomId+vec2(63.2,interiorRooms.x*0.7)));
   // Every painted window glows, so each is masked by its room's light switch,
   // which keeps far windows in step with the rooms seen up close. Once a bay
@@ -149,6 +153,11 @@ const GLSL_FRAGMENT=/* glsl */`
     totalEmissiveRadiance=vec3(0.0);
     cover=0.0;
   }
+  // Contact shading at the foot of the wall and under the eaves, including
+  // in Balanced mode. A garage has no window rows (facadeTop == 0).
+  float foot=smoothstep(-0.45,1.65,tile.y);
+  float eaves=1.0-smoothstep(0.0,0.46,vFacadeTop-tile.y);
+  diffuseColor.rgb*=mix(0.67,1.0,foot)*(1.0-0.24*eaves*step(tile.y,vFacadeTop)*step(0.1,vFacadeTop));
   if(cover>0.002){
     vec3 ray=normalize(vInteriorWorld-cameraPosition);
     vec3 wallN=transformDirectionByInverseViewMatrix(nonPerturbedNormal,viewMatrix);
@@ -173,7 +182,7 @@ const GLSL_FRAGMENT=/* glsl */`
     float onY=step(tY,tX)*step(tY,tZ);
     float onCeil=onY*step(0.0,dirY),onFloor=onY*(1.0-step(0.0,dirY));
     float s1=interiorHash(roomId+vec2(interiorRooms.x,19.4)),s2=interiorHash(roomId+vec2(83.1,interiorRooms.x*1.9));
-    vec3 warm=mix(vec3(1.0,0.72,0.27),vec3(1.0,0.89,0.61),s1),cool=mix(vec3(0.87,0.91,1.0),vec3(0.62,0.71,1.0),s2);
+    vec3 warm=mix(vec3(1.0,0.54,0.17),vec3(1.0,0.84,0.57),s1),cool=mix(vec3(0.87,0.91,1.0),vec3(0.62,0.71,1.0),s2);
     vec3 lightCol=mix(cool,warm,step(1.0-interiorRooms.w,s2));
     // Plaster walls with a dark skirting, boards and a rug, a lamp in the
     // ceiling, and a door plus picture on the back wall.
@@ -190,11 +199,14 @@ const GLSL_FRAGMENT=/* glsl */`
     vec3 doorCol=mix(vec3(0.35,0.27,0.19),vec3(0.22,0.22,0.24),step(0.5,s2));
     float inDoor=step(abs(q.x-doorX),0.09)*step(abs(q.y-0.34),0.34);
     float picX=mix(0.72,0.28,step(0.5,s1));
-    float inFrame=step(abs(q.x-picX),0.085)*step(abs(q.y-0.56),0.095);
-    float inCanvas=step(abs(q.x-picX),0.065)*step(abs(q.y-0.56),0.075);
+    // From the chase camera most windows show a side wall. Use the room
+    // depth as that wall's horizontal axis, keeping pictures off the ceiling.
+    float picDist=abs(mix(q.z,q.x,onBack)-picX);
+    float inFrame=step(picDist,0.085)*step(abs(q.y-0.56),0.095);
+    float inCanvas=step(picDist,0.065)*step(abs(q.y-0.56),0.075);
     vec3 picCol=mix(vec3(0.17,0.23,0.29),vec3(0.48,0.35,0.23),fract(s1+s2));
-    vec3 backCol=mix(mix(mix(wallCol,doorCol,inDoor),vec3(0.08,0.07,0.06),inFrame),picCol,inCanvas);
-    vec3 shell=mix(mix(mix(wallCol,floorCol,onFloor),ceilCol,onCeil),backCol,onBack);
+    vec3 backCol=mix(mix(mix(wallCol,doorCol,inDoor*onBack),vec3(0.08,0.07,0.06),inFrame),picCol,inCanvas);
+    vec3 shell=mix(mix(backCol,floorCol,onFloor),ceilCol,onCeil);
     float aoX=smoothstep(0.0,0.16,q.x)*smoothstep(0.0,0.16,1.0-q.x);
     float aoY=smoothstep(0.0,0.16,q.y)*smoothstep(0.0,0.16,1.0-q.y);
     float aoZ=smoothstep(0.0,0.16,q.z)*smoothstep(0.0,0.16,1.0-q.z);
@@ -202,7 +214,7 @@ const GLSL_FRAGMENT=/* glsl */`
     vec3 room=shell*mix(0.66,1.0,edgeAO)*mix(1.0,0.42,q.z);
     // Drapes hang just inside the glass and a few shades are drawn part way.
     float cx=clamp(win.x+dirX/dirZ*0.06/winW,0.0,1.0);
-    vec2 cellId=vec2(floor(gridU),floorIdx);
+    vec2 cellId=vec2(floor(gridU),floorKey);
     float w1=interiorHash(cellId+vec2(interiorRooms.x*0.8,41.2)),w2=interiorHash(cellId+vec2(17.9,interiorRooms.x*1.3)),w3=interiorHash(cellId+vec2(5.3,interiorRooms.x*2.1));
     float sL=smoothstep(0.18,1.0,w1),sR=smoothstep(0.18,1.0,w2),lw=sL*sL*0.48,rw=sR*sR*0.48;
     float dAA=fwidth(cx)+0.015;
@@ -218,11 +230,18 @@ const GLSL_FRAGMENT=/* glsl */`
     float transmit=mix(mix(1.0,0.2,inDrape),0.12,inShade);
     vec3 roomTint=mix(vec3(1.0),lightCol,lit*0.85);
     vec3 roomColor=fill*roomTint*mix(0.85,1.35,lit);
-    // Daylight through the glass lights unlit rooms by the scene; lit rooms glow.
-    vec3 glass=vec3(0.86,0.92,0.93);
-    diffuseColor.rgb=mix(diffuseColor.rgb,roomColor*glass*0.55,cover);
-    roughnessFactor=mix(roughnessFactor,0.14,cover);
-    vec3 glow=roomColor*glass*(lit*transmit*interiorLighting.x+interiorLighting.z*0.03);
+    // At an angle the ray entering the pane can strike its reveal before
+    // reaching the room. Shade the recessed side and head, and let the
+    // existing environment reflection take over as transmission falls.
+    vec2 jamb=vec2(winW,winH)*0.5-abs(vec2(du,dv)+vec2(dirX,dirY)*(setback/dirZ));
+    float through=smoothstep(-aa,0.085+aa,min(jamb.x,jamb.y));
+    float transmission=mix(0.16,1.0,through)*mix(0.42,1.0,smoothstep(0.04,0.7,dirZ));
+    vec3 glass=vec3(0.68,0.84,0.94);
+    vec3 pane=roomColor*glass*(0.24*transmission)+vec3(0.015,0.032,0.049)*win.y;
+    diffuseColor.rgb=mix(diffuseColor.rgb,pane,cover);
+    roughnessFactor=mix(roughnessFactor,mix(0.145,0.205,w2),cover);
+    float lampFalloff=mix(0.57,1.15,q.y)*mix(0.72,1.25,s1);
+    vec3 glow=roomColor*(lit*transmit*interiorLighting.x*lampFalloff+glass*interiorLighting.z*0.03)*transmission;
     totalEmissiveRadiance+=glow*cover;
   }
 }
@@ -241,8 +260,11 @@ export function applyWindowInteriors(material:THREE.MeshStandardMaterial,grid:Wi
   };
   material.onBeforeCompile=shader=>{
     Object.assign(shader.uniforms,uniforms);
-    shader.vertexShader=shader.vertexShader.replace('#include <common>','#include <common>\nvarying vec3 vInteriorWorld;\nattribute float facadeTop;\nvarying float vFacadeTop;').replace('#include <project_vertex>',GLSL_VERTEX);
-    shader.fragmentShader=shader.fragmentShader.replace('#include <common>','#include <common>\n'+GLSL_PARS).replace('#include <emissivemap_fragment>',GLSL_FRAGMENT);
+    shader.vertexShader=shader.vertexShader.replace('#include <common>','#include <common>\nvarying vec3 vInteriorWorld;\nattribute float facadeTop;\nvarying float vFacadeTop;\nflat varying float vRoomSeed;').replace('#include <project_vertex>',GLSL_VERTEX);
+    // Only panes are polished. Reuse Three's filtered scene reflection
+    // without a new probe, a second sample, or brighter sun glints.
+    shader.fragmentShader=shader.fragmentShader.replace('#include <common>','#include <common>\n'+GLSL_PARS).replace('#include <emissivemap_fragment>',GLSL_FRAGMENT)
+      .replace('#include <lights_fragment_end>','#include <lights_fragment_end>\nreflectedLight.indirectSpecular*=2.0-smoothstep(0.26,0.65,roughnessFactor);');
   };
   material.customProgramCacheKey=()=>'boston-window-interiors-3';
   material.userData.windowInteriors={head:grid.head,bars:grid.bars,bays:[minBays,maxBays],seed:uniforms.interiorRooms.value.x};

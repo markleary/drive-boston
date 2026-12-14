@@ -21,7 +21,10 @@ const WATER_NORMAL=/* glsl */`
   vec2 b=texture2D(normalMap,p/7.3+drift*vec2(-0.018,-0.009)).xy*2.0-1.0;
   mat2 rotate=mat2(0.8,-0.6,0.6,0.8);
   vec2 c=texture2D(normalMap,rotate*p/3.1+drift*vec2(0.013,0.021)).xy*2.0-1.0;
-  vec2 slope=(a*0.7+b*0.22+transpose(rotate)*c*0.08)*vWaterMotion.x;
+  // Broader wind lanes break up the regular ripples in open water. Preserve
+  // calm water in the ponds and avoid extra texture samples on phones.
+  float gust=sin(dot(p,vec2(0.073,0.032))-drift*0.24)*sin(dot(p,vec2(0.11,-0.086))+drift*0.18);
+  vec2 slope=(a*0.7+b*0.22+transpose(rotate)*c*0.08)*vWaterMotion.x*(1.0+0.38*gust*vWaterMotion.x);
   // Shading moves, but the geometric surface/shoreline remain horizontal.
   normal=normalize(mat3(viewMatrix)*normalize(vec3(slope.x,1.0,slope.y)));
   float footprint=max(length(dFdx(p)),length(dFdy(p)));
@@ -57,7 +60,7 @@ let ripples:THREE.DataTexture|undefined;
 
 /** Dielectric water uses Three's Fresnel reflection, sun glints, shadows and
  * the world's existing sky/local reflection probe (sky only on mobile). */
-export function createWaterMaterial(reflectionBoost=3.5){
+export function createWaterMaterial(reflectionBoost=2.65){
   const material=new THREE.MeshPhysicalMaterial({color:'#26494a',roughness:.16,metalness:0,ior:1.333,normalMap:ripples??=rippleTexture(),transparent:true,depthWrite:false});
   material.name='Rippling water';
   material.onBeforeCompile=shader=>{
@@ -71,8 +74,18 @@ export function createWaterMaterial(reflectionBoost=3.5){
       .replace('#include <normal_fragment_maps>',WATER_NORMAL)
       // scene.environment overrides material.envMapIntensity. Boost only the
       // water's reflected radiance, leaving the city's diffuse lighting alone.
-      .replace('#include <lights_fragment_maps>','#include <lights_fragment_maps>\n#if defined( USE_ENVMAP ) && defined( RE_IndirectSpecular )\nradiance *= '+reflectionBoost.toFixed(2)+';\n#endif');
+      .replace('#include <lights_fragment_maps>',`#include <lights_fragment_maps>
+        #if defined( USE_ENVMAP ) && defined( RE_IndirectSpecular )
+          radiance *= ${reflectionBoost.toFixed(2)};
+          // A distant probe sees open sky even under a bridge. Use the
+          // directional light's already-filtered shadow as a local estimate
+          // of sky obstruction without another scene or shadow-map pass.
+          #if defined( USE_SHADOWMAP ) && NUM_DIR_LIGHTS == 1 && NUM_DIR_LIGHT_SHADOWS == 1
+            float sunVisibility = directLight.color.g / max(directionalLights[0].color.g, 0.001);
+            radiance *= mix(0.62, 1.0, sunVisibility);
+          #endif
+        #endif`);
   };
-  material.customProgramCacheKey=()=>'boston-rippling-water-3-'+reflectionBoost;
+  material.customProgramCacheKey=()=>'boston-rippling-water-4-'+reflectionBoost;
   return material;
 }

@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
-import { Sky } from 'three/examples/jsm/objects/Sky.js';
+import { createAtmosphere, LIGHTING } from '../render/atmosphere.ts';
 import { createCar } from '../render/car.ts';
 import { DrivingPhysics } from '../physics/vehicle.ts';
 import { PLAYER_CARS, isPlayerCarId, type PlayerCarId } from '../simulation/player-cars.ts';
@@ -18,17 +18,20 @@ async function main() {
   if (!isPlayerCarId(wanted)) { label.textContent = `No car "${wanted}". Cars: ${ids.join(', ')}`; done({ error: 'unknown car', cars: ids }); return; }
   const id: PlayerCarId = wanted, spec = PLAYER_CARS[id], night = params.get('night') === '1';
   const renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true }); renderer.setPixelRatio(Math.min(2, devicePixelRatio)); renderer.setSize(innerWidth, innerHeight);
-  renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFSoftShadowMap; renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure = night ? .6 : 1; document.body.append(renderer.domElement);
+  renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFShadowMap; renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure = night ? .6 : 1; document.body.append(renderer.domElement);
   const scene = new THREE.Scene(); scene.background = new THREE.Color(night ? '#0b1220' : '#a9c1d6');
   const pmrem = new THREE.PMREMGenerator(renderer), open = params.get('sky') === '1' && !night;
   const sun = new THREE.DirectionalLight('#fff3df', night ? .1 : open ? 3.4 : 2.4); sun.position.set(-5, 9, 6); sun.castShadow = true; sun.shadow.mapSize.set(2048, 2048);
   if (open) {
     // The game's day: its sky as the only reflection, at the game's intensity and exposure, with its sun and sky light.
-    const sky = new Sky(), air = new THREE.Scene(), uniforms = sky.material.uniforms; sky.scale.setScalar(1000); air.add(sky);
-    sun.position.set(-200, 570, -240).normalize().multiplyScalar(11); if (params.has('sun')) sun.position.applyAxisAngle(new THREE.Vector3(0, 1, 0), Number(params.get('sun')));
-    uniforms.sunPosition.value.copy(sun.position).normalize(); uniforms.rayleigh.value = 2; uniforms.turbidity.value = 2;
-    scene.environment = pmrem.fromScene(air, .04, .1, 2000).texture; scene.environmentIntensity = .16; renderer.toneMappingExposure = .93;
-    scene.add(new THREE.HemisphereLight(0xb8d9f1, 0x625343, .68)); scene.background = new THREE.Color('#9fc3e6');
+    const atmosphere = createAtmosphere(), air = new THREE.Scene(), day = LIGHTING.day;
+    air.add(atmosphere.sky);
+    sun.color.set(day.direct); sun.intensity = day.sun;
+    sun.position.fromArray(day.direction).normalize().multiplyScalar(11);
+    if (params.has('sun')) sun.position.applyAxisAngle(new THREE.Vector3(0, 1, 0), Number(params.get('sun')));
+    atmosphere.setLighting('day', sun.position); atmosphere.uniforms.showDisc.value = false;
+    scene.environment = pmrem.fromScene(air, .04, .1, 2000).texture; scene.environmentIntensity = day.environment; renderer.toneMappingExposure = day.exposure;
+    scene.add(new THREE.HemisphereLight(day.sky, day.ground, day.fill)); scene.background = new THREE.Color('#9fc3e6');
   } else {
     scene.environment = pmrem.fromScene(new RoomEnvironment(), .04).texture; scene.environmentIntensity = night ? .25 : .85;
     scene.add(new THREE.HemisphereLight(night ? '#33415a' : '#dfeaf5', night ? '#101010' : '#6f6a5d', night ? .3 : .7));

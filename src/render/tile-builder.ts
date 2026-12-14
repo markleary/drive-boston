@@ -30,7 +30,7 @@ import { roadCells } from '../simulation/road-cells.ts';
 import { tileFurnitureSteps } from '../simulation/street-furniture.ts';
 import { inMainStreetFurnishingArea, MAIN_STREET_CROSSING, MAIN_STREET_TILE, mainStreetLamps, mainStreetPlantings, mainStreetPoint } from '../simulation/melrose-main-street.ts';
 import { buildMainStreetFurniture } from './melrose-streetscape.ts';
-import { spatialInstances } from './spatial-batches';
+import { streetLamps } from './street-lamps';
 import { PartBatches, box } from './geometry-writer';
 import { computeBounds } from './fast-bounds';
 import { meshChunks } from '../simulation/mesh-chunks';
@@ -631,12 +631,7 @@ export function createTileBuilder(ctx: TileContext) {
       }
       posts.push(...furniture.posts);
       if (treePositions.length) ctx.trees.add(key, treePositions); stats.trees = treePositions.length; stats.lamps = furniture.lamps.length; stats.signs = streetSigns.length;
-      const dummy = new THREE.Object3D();
-      if (lamps.length) {
-        const poles = new THREE.InstancedMesh(new THREE.CylinderGeometry(.055, .1, 5.7, 6), ctx.iron, lamps.length), bulbs = new THREE.InstancedMesh(new THREE.SphereGeometry(.27, 8, 6), ctx.lampMat, lamps.length);
-        lamps.forEach((p, i) => { dummy.position.copy(p).add(new THREE.Vector3(0, 2.85, 0)); dummy.rotation.set(0, 0, 0); dummy.scale.set(1, 1, 1); dummy.updateMatrix(); poles.setMatrixAt(i, dummy.matrix); dummy.position.y = p.y + 5.85; dummy.updateMatrix(); bulbs.setMatrixAt(i, dummy.matrix); });
-        poles.castShadow = true; poles.name = 'Lamp poles'; bulbs.name = 'Lamp globes'; target.add(...spatialInstances(poles, 500), ...spatialInstances(bulbs, 500));
-      }
+      if (lamps.length) target.add(...streetLamps(lamps, ctx.iron, ctx.lampMat, ctx.mobile));
       if (key === MAIN_STREET_TILE) {
         const downtown = buildMainStreetFurniture(height, ctx.lampMat, !!ctx.mobile);
         target.add(downtown.group);

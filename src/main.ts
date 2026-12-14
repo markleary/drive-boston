@@ -420,6 +420,7 @@ async function boot(){
       if(flying&&!paused){flight!.update(dt,flightControls);distance+=flight!.state.speed*dt;}
       const carState=physics!.getState(),riding=carState.vehicle==='ultrabee',movingTruck=!riding&&carState.carId==='moving-truck';
       const interior=flying?undefined:walking?tunnelAt(city,afoot.x,afoot.z,afoot.y+1):tunnelAt(city,carState.x,carState.z,carState.y);
+      world!.roadHeadlights.setPlayer(riding?null:carState,!walking&&!!interior?.covered);
       // First person on foot sees through the walker's eyes, except while lying knocked down.
       const firstPerson=walking&&cameraMode==='hood'&&!afoot.knocked;
       if(!riding)playerCar!.update(carState,lighting==='night'||!!interior?.covered,paused?0:dt);playerCar!.group.visible=!riding&&(away||cameraMode!=='hood');
