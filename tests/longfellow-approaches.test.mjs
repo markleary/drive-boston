@@ -5,6 +5,7 @@ import RAPIER from '@dimforge/rapier3d-compat';
 import {resolveCity} from '../src/simulation/city-tiles.ts';
 import {DrivingPhysics,carSteeringLimit} from '../src/physics/vehicle.ts';
 import {addCharlesBridgeDetails} from '../src/render/charles-bridges.ts';
+import {addRoadStructures} from '../src/render/bridges.ts';
 import {addLowClearanceDetails} from '../src/render/low-clearance.ts';
 import {parkSurface,WATER_SURFACE_OFFSET} from '../src/render/area-surfaces.ts';
 import {drapedRibbon} from '../src/render/terrain-ground.ts';
@@ -89,7 +90,7 @@ test('all four Longfellow towers stand in the Charles and clear both carriageway
 });
 
 test('the Cambridge-bound walk and fixtures stay outside the bend beyond the sixth pier',()=>{
- const details=addCharlesBridgeDetails(new THREE.Scene(),city);
+ const scene=new THREE.Scene(),details=addCharlesBridgeDetails(scene,city);
  const roads=city.roads.filter(r=>r.name==='Longfellow Bridge'),ray=new THREE.Raycaster();
  const down=new THREE.Vector3(0,-1,0);
  for(let d=259;d<339;d++){
@@ -99,6 +100,16 @@ test('the Cambridge-bound walk and fixtures stay outside the bend beyond the six
   point.addScaledVector(new THREE.Vector3(x-hit.x,0,z-hit.z).normalize(),road.width/2-.06);
   ray.set(point,down);ray.far=5;
   assert.equal(ray.intersectObject(details.group,true).length,0,`sidewalk covers the outer line at ${d}`);
+ }
+ // The road and the walk curve out beyond the normal deck width here.
+ // Looking straight down just outside the barrier must hit a slab before water.
+ addRoadStructures(scene,city,undefined,roads);scene.updateMatrixWorld();
+ for(let d=294;d<=305;d++){
+  for(const offset of [14.68,14.77,14.87,14.93]){
+   const [x,z]=longfellowPoint(d,-offset);
+   ray.set(new THREE.Vector3(x,6,z),down);ray.far=3.6;
+   assert.ok(ray.intersectObject(scene,true).length,`gap to river at station ${d}, offset ${offset}`);
+  }
  }
 });
 

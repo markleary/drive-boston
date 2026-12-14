@@ -67,13 +67,18 @@ export function addCharlesBridgeDetails(scene:THREE.Object3D,city:CityData,mobil
     return {inside,outside};
   };
   const strip=(width:number,thickness:number,across:number,start:number,end:number,offset:number,m:THREE.Material,
-    side=0,piece?:'walk'|'curb'|'rail')=>{
+    side=0,piece?:'walk'|'curb'|'rail'|'backing')=>{
     const solid=piece==='walk'||piece==='curb';
     const count=Math.ceil((end-start)/(solid?2:6)),points=[],elevations=[],deckWidths=[];
     for(let i=0;i<=count;i++){
       const d=start+(end-start)*i/count;
       let center=across,w=width;
-      if(side){
+      if(piece==='backing'){
+        // Carry the backing under the north walk as it bends out past the
+        // sixth pier. Keep the opposite edge fixed under the south curb.
+        const extra=Math.max(0,walk(-1,d).outside-.22-width/2);
+        center-=extra/2;w+=extra;
+      }else if(side){
         const {inside,outside}=walk(side,d);
         if(piece==='walk'){center=side*(inside+outside)/2;w=outside-inside;}
         else center=side*(outside-.12);
@@ -92,7 +97,7 @@ export function addCharlesBridgeDetails(scene:THREE.Object3D,city:CityData,mobil
   };
   const spans=11,span=length/spans;
   // Close the seams under the independently curved roads and track bed.
-  strip(29.3,.25,0,17.5,length-17.5,-.19,dark);
+  strip(29.3,.25,0,17.5,length-17.5,-.19,dark,0,'backing');
   strip(5.1,.28,0,20,length-20,-.04,ballast);
   const ironwork=new TriangleWriter(),frame=new THREE.Matrix4().makeRotationY(yaw);
   for(const side of [-1,1]){
