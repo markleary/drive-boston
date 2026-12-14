@@ -179,8 +179,8 @@ function cabin(p:Parts) {
     ellipsoid(p,'rubber',[x,.505,z-.18],[.10,.087,.061]);
   }
   const wheel=new THREE.TorusGeometry(.16,.014,6,28);
-  wheel.rotateX(-.3); wheel.translate(-.387,.354,.43); p.add('rubber',wheel);
-  p.beam('trim',[-.53,.36,.425],[-.245,.36,.425],.012);
+  wheel.rotateX(-.3); wheel.translate(.387,.354,.43); p.add('rubber',wheel);
+  p.beam('trim',[.53,.36,.425],[.245,.36,.425],.012);
   p.path('trim',[[-.58,.371,.95],[-.42,.417,.84],[-.09,.424,.84]],.009);
   p.path('trim',[[.08,.375,.95],[.19,.409,.87],[.53,.411,.86]],.009);
   // Body-colour shark fin on the rear of the roof.
@@ -353,25 +353,64 @@ function fascias(p:Parts) {
     }
   }
   facePanel(p,'glass',-1,[[.172,-.74,.74],[.207,-.76,.76]],.008);
+  // Rear deck stop lamp under the glass, with a dark parcel shelf behind it.
+  p.box('trim',[1.34,.061,.39],[0,.357,-1.46]);
+  p.box('trim',[.387,.068,.085],[0,.421,-1.577]);
+  p.box('taillight',[.34,.021,.012],[0,.442,-1.621]);
+  // The black rear cladding has two distinct levels. The raised centre
+  // wraps around the pairs of tips, with ribbing and a low reversing light.
+  const diffuser=(u:number,v:number):P=>{
+    const x=.74*u;
+    const shoulder=-.19-.105*smooth(Math.abs(u),.61,.99);
+    const y=lerp(-.463,shoulder,v);
+    return face(-1,x,y,.018+.039*smooth(v,.2,.95));
+  };
+  patch(p,'rubber',36,5,(u,v)=>diffuser(2*u-1,v),true);
+  patch(p,'trim',36,1,(u,v)=>{
+    const [x,y,z]=diffuser(2*u-1,1);
+    return [x,y+.024*v,z+.05*v];
+  },true);
+  for(const x of [-.391,-.27,-.149,.149,.27,.391]){
+    const [,,z]=diffuser(x/.74,.45);
+    p.box('trim',[.018,.097,.12],[x,-.378,z+.013],[.25,0,0]);
+  }
+  p.box('trim',[.236,.118,.082],[0,-.344,-2.352]);
+  p.box('glass',[.188,.073,.012],[0,-.344,-2.399]);
+  p.box('plate',[.149,.042,.008],[0,-.344,-2.407]);
   for(const s of [-1,1]){
     const lens=(x:number,y:number,d=.014)=>face(-1,s*x,y,d);
     const lamp=(u:number,v:number,offset=.011):P=>{
-      const high=interpolate([[0,.202],[.38,.245],[.74,.253],[.85,.229],[1,.240]],u);
-      const low=interpolate([[0,.185],[.20,.175],[.38,.111],[.64,.121],[.80,.165],[.88,.191],[1,.231]],u);
-      return wrapLens(-1,s,u,v,high,low,.320,-1.78,offset);
+      const high=interpolate([[0,.207],[.29,.227],[.68,.259],[.74,.253],[.85,.229],[1,.240]],u);
+      const low=interpolate([[0,.181],[.25,.164],[.30,.079],[.65,.132],[.80,.165],[.88,.191],[1,.231]],u);
+      return wrapLens(-1,s,u,v,high,low,.385,-1.78,offset);
     };
     patch(p,'glass',45,4,lamp,s>0);
     const led=(u:number,v:number)=>lamp(u,v,.019);
-    patch(p,'taillight',38,2,(u,v)=>led(u,.67+.26*v),s>0);
-    patch(p,'taillight',20,2,(u,v)=>led(.34+.58*u,.08+.22*v),s>0);
-    patch(p,'taillight',8,3,(u,v)=>led(.62+.125*u,.18+.56*v),s>0);
-    patch(p,'plate',8,1,(u,v)=>led(.39+.18*u,.38+.12*v),s>0);
-    for(let i=0;i<7;i++){
-      const u=.54+i*.032;
-      p.beam('taillight',led(u,.23),led(u+.011,.65),.003,4);
+    patch(p,'taillight',38,2,(u,v)=>led(.17+.81*u,.704+.207*v),s>0);
+    patch(p,'taillight',20,2,(u,v)=>led(.31+.5*u,.08+.19*v),s>0);
+    patch(p,'taillight',8,3,(u,v)=>led(.605+.097*u+.021*v,.18+.56*v),s>0);
+    patch(p,'plate',15,3,(u,v)=>led(.324+.031*v+u*(.204+.024*v),.343+.262*v+.11*u*(1-v)),s>0);
+    for(let i=0;i<6;i++){
+      const u=.625+i*.013;
+      patch(p,'glass',1,2,(t,v)=>lamp(u+.002*t+.01*v,.26+.41*v,.022),s>0);
     }
-    p.path('taillight',[lens(.712,-.236,.025),lens(.803,-.205,.025)],.014);
-    for(const x of [.609,.728]) exhaust(p,s*x,-.352,face(-1,s*x,-.352)[2]+.045,.052);
+    // Trunk shut line leaves the inboard corner of the lamp and joins
+    // the lower edge above the bumper. The reflectors sit in fluted pods.
+    const seam=Array.from({length:12},(_,i)=>{
+      const z=lerp(-1.686,rear,i/11),[x,y,end]=top(s*(.723+.02*i/11),z);
+      return [x,y+.002,end] as P;
+    });
+    seam.push(...[[.64,.345],[.58,.272],[.558,.238],[.548,.187],[.513,.068],[.453,-.044],[.391,-.086],[.32,-.10],[.20,-.103],[0,-.103]].map(([x,y])=>lens(x,y,.006)));
+    p.path('trim',seam,.0028);
+    patch(p,'rubber',14,4,(u,v)=>lens(.588+.216*u+.035*(1-v),-.229+.097*v,.017),s>0);
+    patch(p,'taillight',10,2,(u,v)=>lens(.609+.153*u+.012*(1-v),-.175+.032*v,.024),s>0);
+    for(const y of [-.196,-.222])patch(p,'trim',9,1,(u,v)=>lens(.645+.148*u,y+.008*v,.03),s>0);
+    for(const x of [.581,.699]){
+      const z=face(-1,s*x,-.368)[2]+.004;
+      exhaust(p,s*x,-.368,z,.052);
+      const lip=new THREE.TorusGeometry(.048,.005,5,24);
+      lip.translate(s*x,-.368,z-.078);p.add('chrome',lip);
+    }
   }
   badge(p,-1,.207);
   const spoiler=(u:number,v:number):P=>{

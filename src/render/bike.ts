@@ -4,6 +4,46 @@ import type { PhysicsVehicleState } from '../physics/vehicle';
 import { ULTRA_BEE } from '../physics/bike.ts';
 
 type P=[number,number,number];
+/** Ultra Bee X LCD, facing the rider on the steering assembly. Keep the real
+ * speed and mode fields, omitting range and charge since neither is simulated.
+ * Housing reference: https://mall.sur-ron.com/products/ultra-bee-dashboard */
+function bikeDisplay(front:THREE.Group,outline:THREE.Shape) {
+  if(typeof document==='undefined')return;
+  const canvas=document.createElement('canvas');canvas.width=360;canvas.height=144;
+  const ctx=canvas.getContext('2d')!,map=new THREE.CanvasTexture(canvas);
+  map.colorSpace=THREE.SRGBColorSpace;
+  const face=new THREE.ShapeGeometry(outline),uv=face.attributes.uv;
+  for(let i=0;i<uv.count;i++)uv.setXY(i,.5+uv.getX(i)/180,.5+uv.getY(i)/72);
+  const display=new THREE.Mesh(face.scale(.001,.001,.001),new THREE.MeshBasicMaterial({map,toneMapped:false}));
+  display.name='UltraBeeDisplay';display.visible=false;
+  display.rotation.set(.72,Math.PI,0);display.position.set(0,.263,-.022);
+  front.add(display);
+  ctx.fillStyle='#15171a';ctx.fillRect(0,0,360,144);ctx.textAlign='center';
+  ctx.font='bold 19px Arial';
+  for(const [key,x,y] of [['M',45,51],['S',31,92]] as const){
+    ctx.fillStyle='#34373c';ctx.beginPath();ctx.roundRect(x-16,y-17,32,34,7);ctx.fill();
+    ctx.fillStyle='#c1c6c9';ctx.fillText(key,x,y+7);
+  }
+  ctx.fillStyle='#c1c6c9';ctx.font='italic bold 14px Arial';ctx.fillText('SURRON',186,141);
+  ctx.translate(67,13);ctx.scale(.91,1);
+  ctx.beginPath();ctx.roundRect(0,0,256,112,8);ctx.clip();
+  let lastMph=-1,lastReverse=false,lastNight=false;
+  return (state:PhysicsVehicleState,night:boolean,riderView:boolean)=>{
+    display.visible=riderView;
+    if(!riderView)return;
+    const mph=Math.round(Math.abs(state.speed)*2.236936),reverse=state.gear<0;
+    if(lastMph===mph&&lastReverse===reverse&&lastNight===night)return;
+    lastMph=mph;lastReverse=reverse;lastNight=night;
+    ctx.fillStyle=night?'#b2edfa':'#d4ddb7';ctx.fillRect(0,0,256,112);
+    ctx.fillStyle='#0c1b20';ctx.font='italic bold 108px Arial';ctx.fillText(String(mph),76,95,134);
+    ctx.font='bold 33px Arial';ctx.fillText('MPH',201,92);
+    ctx.fillRect(153,13,96,42);
+    ctx.fillStyle=reverse?'#ffb048':'#d4ddb7';ctx.font=reverse?'bold 42px Arial':'bold 24px Arial';
+    ctx.fillText(reverse?'R':'SPORT',201,reverse?49:43);
+    map.needsUpdate=true;
+  };
+}
+
 /** Original, code-built Ultra Bee likeness: forged dark-cyan frame, angular
  * white/yellow shrouds, slim saddle, high mudguards and spoked knobby 19-inch wheels. */
 export function createBike(){
@@ -72,11 +112,22 @@ export function createBike(){
     rod('black',[side*.08,0,0],[side*.08,-.42,.28],.027,front);
     rod('metal',[side*.08,-.30,.20],[side*.08,-.56,.35],.018,front);
     box('white',[.045,.20,.065],[side*.09,-.43,.31],front,-.4);
-    rod('metal',[0,.08,-.02],[side*.31,.25,-.09],.013,front);
+    rod('metal',[side*.08,0,0],[side*.043,.171,-.063],.019,front);
+    rod('metal',[0,.171,-.063],[side*.135,.171,-.063],.016,front);
+    rod('metal',[side*.13,.171,-.063],[side*.237,.247,-.089],.014,front);
+    rod('metal',[side*.234,.247,-.089],[side*.31,.25,-.09],.014,front);
+    box('black',[.036,.048,.052],[side*.27,.25,-.09],front);
+    rod('black',[side*.27,.25,-.09],[side*.31,.23,-.04],.012,front);
     rod('black',[side*.28,.25,-.09],[side*.43,.25,-.09],.021,front);
     rod('metal',[side*.31,.23,-.04],[side*.43,.22,.01],.007,front);
   }
-  box('black',[.09,.045,.07],[0,.24,-.03],front,-.25); // Instrument pod
+  // Clip the corners of the moulded case and brace it on the handlebar riser.
+  const outline=new THREE.Shape([[-90,-13],[-67,-36],[66,-36],[90,12],[68,36],[-64,36]].map(([x,y])=>new THREE.Vector2(x,y)));
+  const pod=new THREE.ExtrudeGeometry(outline,{depth:25,bevelSize:4,bevelThickness:4,bevelSegments:2});
+  pod.translate(0,0,-30).scale(.001,.001,.001).rotateY(Math.PI).rotateX(.72).translate(0,.263,-.022);
+  add('black',pod,front);
+  for(const x of [-.036,.036])rod('black',[x,.171,-.063],[x,.25,-.006],.012,front);
+  const updateDisplay=bikeDisplay(front,outline);
   box('white',[.18,.16,.05],[0,-.02,.085],front,.2);
   box('headlight',[.12,.065,.025],[0,-.05,.12],front,.2);
   panel('white',[[-.105,-.19,.04],[.105,-.19,.04],[.08,-.235,.59],[-.08,-.235,.59]],front);
@@ -183,6 +234,7 @@ export function createBike(){
       wheels.forEach((w,i)=>{w.pivot.position.y=-.06-(s.suspension[i]??.19)-(i===0?front.position.y:0);w.spin.rotation.x=s.wheelAngles[i]??0;});
       // Keep the body and hands in first person; the camera sits inside the helmet.
       helmet.visible=!firstPerson;rider.rotation.x=s.wheelie*.18;rider.rotation.z=-s.lean*.08;
+      updateDisplay?.(s,night,firstPerson);
       poseArms(s.steering);
       mat.headlight.emissiveIntensity=night?3:.5;mat.rear.emissiveIntensity=s.braking?4:night?1.8:.3;lamp.visible=night;lamp.intensity=night?24:0;
     },

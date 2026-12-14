@@ -5,7 +5,7 @@ import {createMassachusettsPlateMaterial} from './car.ts';
 import type {VehicleState} from '../types';
 
 type P=[number,number,number];
-type Surface='cab'|'box'|'aluminum'|'steel'|'black'|'rubber'|'glass'|'rust'|'headlight'|'taillight'|'amber';
+type Surface='cab'|'box'|'aluminum'|'steel'|'black'|'rubber'|'glass'|'rust'|'headlight'|'taillight'|'marker'|'amber';
 type State=VehicleState&{rotation?:{x:number;y:number;z:number;w:number};wheelAngles?:number[];suspension?:number[];braking?:boolean;storrowDamage?:number;storrowDirection?:number};
 
 /** Original medium-duty truck artwork, in meters, with +Z forward. The cab is
@@ -125,8 +125,11 @@ function cabGeometry(){
     for(let i=0;i<5;i++)p.box('black',[.012,.025,.10],[side*1.045,.56,2.98+i*.115]);
     p.box('amber',[.025,.075,.13],[side*1.065,.43,3.40]);
     p.box('black',[.48,.31,.04],[side*.72,.30,3.712]);
-    p.box('headlight',[.28,.20,.05],[side*.72,.33,3.739]);
-    p.box('amber',[.13,.08,.052],[side*.94,.20,3.72]);
+    p.box('aluminum',[.31,.21,.032],[side*.70,.33,3.743]);
+    p.box('headlight',[.279,.178,.035],[side*.70,.33,3.749]);
+    for(const dx of [-.092,-.046,0,.046,.092])p.box('aluminum',[.003,.169,.003],[side*.70+dx,.33,3.767]);
+    p.box('amber',[.086,.215,.052],[side*.908,.31,3.72]);
+    p.box('amber',[.267,.045,.04],[side*.70,.196,3.726]);
     // Genuine chassis rails, leaf springs, axle and underbody fuel tanks.
     p.box('steel',[.12,.22,6.66],[side*.63,-.20,-.28]);
     for(const z of [-2.20,2.20])for(let leaf=0;leaf<4;leaf++)p.box('steel',[.08,.014,1.05-leaf*.16],[side*.65,-.40-leaf*.017,z]);
@@ -134,8 +137,12 @@ function cabGeometry(){
     for(const z of [.04,.64]){const band=new THREE.TorusGeometry(.265,.016,5,24);band.translate(side*.88,-.22,z);p.add('steel',band);}
   }
   p.box('black',[.87,.42,.065],[0,.26,3.715]);
+  for(const x of [-.443,.443])p.box('aluminum',[.035,.47,.045],[x,.26,3.75]);
+  for(const y of [.043,.477])p.box('aluminum',[.87,.035,.045],[0,y,3.75]);
   for(let y=.10;y<.45;y+=.06)p.box('aluminum',[.90,.022,.026],[0,y,3.755]);
   p.box('aluminum',[.075,.36,.032],[0,.28,3.775]);
+  p.box('steel',[.148,.078,.022],[0,.334,3.794]);
+  for(const y of [.32,.344])p.box('aluminum',[.116,.007,.01],[0,y,3.809]);
   p.box('steel',[2.22,.18,.17],[0,-.085,3.735]);
   for(const x of [-.91,.91])p.box('black',[.12,.22,.20],[x,-.085,3.73]);
   p.box('black',[.45,.10,.035],[0,-.29,3.72]);
@@ -157,6 +164,13 @@ function cargoGeometry(){
   // Subdivided sheet panels, not one rigid cuboid: roof impacts fold the metal.
   for(const side of [-1,1])p.box('box',[.025,2.54,4.86],[side*1.195,1.425,-1.205],undefined,[1,12,24]);
   p.box('aluminum',[2.42,.035,4.89],[0,2.7025,-1.205],undefined,[12,1,24]);
+  // Folded roof joints follow the same damage grid as the roof sheet.
+  for(let i=1;i<8;i++)p.box('aluminum',[2.37,.010,.031],[0,2.723,-3.65+i*4.89/8],undefined,[12,1,1]);
+  p.box('aluminum',[2.40,.128,.108],[0,2.642,-3.65],undefined,[12,1,1]);
+  for(const x of [-1.04,-.165,0,.165,1.04]){
+    p.box('black',[.113,.067,.021],[x,2.646,-3.707]);
+    p.box('marker',[.084,.042,.018],[x,2.646,-3.72]);
+  }
   p.box('box',[2.39,2.54,.03],[0,1.425,1.225],undefined,[12,12,1]);
   p.box('steel',[2.36,.11,4.88],[0,.13,-1.205]);
   for(const side of [-1,1]){
@@ -164,11 +178,12 @@ function cargoGeometry(){
     for(const z of [-3.62,1.21])p.box('aluminum',[.07,2.54,.07],[side*1.19,1.425,z],undefined,[1,16,1]);
     for(let z=-3.45;z<=1.10;z+=.38){
       p.box('aluminum',[.012,2.41,.018],[side*1.212,1.425,z],undefined,[1,16,1]);
-      for(const y of [.24,.36,2.48,2.60]){const g=new THREE.SphereGeometry(.013,5,4);g.scale(.45,1,1);g.translate(side*1.222,y,z);p.add('steel',g);}
+      // Only the caps of the rivets are visible above the painted skin.
+      for(const y of [.24,.36,2.48,2.60]){const g=new THREE.CircleGeometry(.013,7);g.rotateY(side*Math.PI/2);g.translate(side*1.226,y,z);p.add('steel',g);}
     }
     p.box('aluminum',[.034,.11,4.80],[side*1.216,.53,-1.205],undefined,[1,1,36]);
-    for(let i=0;i<9;i++)p.box(i%2?'aluminum':'taillight',[.009,.038,.24],[side*1.236,.54,-3.27+i*.51]);
-    for(const z of [-3.38,1.01])p.box(z>0?'amber':'taillight',[.035,.07,.11],[side*1.24,.30,z]);
+    for(let i=0;i<9;i++)p.box(i%2?'aluminum':'marker',[.009,.038,.24],[side*1.236,.54,-3.27+i*.51]);
+    for(const z of [-3.38,1.01])p.box(z>0?'amber':'marker',[.035,.07,.11],[side*1.24,.30,z]);
     p.box('black',[.47,.65,.04],[side*1.00,-.37,-2.77]);
     p.box('aluminum',[.44,.025,.055],[side*1.00,-.685,-2.79]);
     for(let i=0;i<16;i++)p.box('rust',[.006,.02+(i%4)*.006,.035+(i%5)*.013],[side*1.23,.15+(i%2)*.05,-3.5+i*.28]);
@@ -178,19 +193,34 @@ function cargoGeometry(){
   for(let y=.30;y<2.63;y+=.20)p.box('steel',[2.21,.011,.011],[0,y,-3.675],undefined,[20,1,1]);
   for(const x of [-1.15,1.15]){
     p.box('aluminum',[.07,2.51,.075],[x,1.425,-3.67],undefined,[1,16,1]);
-    for(const y of [.46,1.07,1.68,2.29])p.box('steel',[.11,.07,.035],[x*.92,y,-3.694]);
+    for(const y of [.46,1.07,1.68,2.29]){
+      p.box('steel',[.11,.07,.035],[x*.92,y,-3.694]);
+      p.box('aluminum',[.087,.024,.025],[x*.92,y,-3.72]);
+    }
+    for(const y of [.62,1.28])p.beam('aluminum',[x,y,-3.699],[x,y,-3.783],.018);
+    p.beam('aluminum',[x,.62,-3.783],[x,1.28,-3.783],.018);
   }
-  for(const x of [-.69,.69])p.box('steel',[.025,1.81,.024],[x,1.24,-3.699],undefined,[1,14,1]);
+  for(const x of [-.69,.69]){
+    p.box('steel',[.025,1.81,.024],[x,1.24,-3.699],undefined,[1,14,1]);
+    for(const y of [.393,.84,1.30,1.76,2.125])p.box('aluminum',[.075,.047,.021],[x,y,-3.715]);
+  }
   p.box('steel',[.38,.045,.06],[0,.44,-3.714]);
   p.box('black',[.17,.07,.015],[0,.54,-3.692]);
+  p.box('aluminum',[.049,.151,.052],[0,.50,-3.719]);
+  p.box('aluminum',[.337,.012,.012],[0,.450,-3.748]);
   p.box('steel',[2.38,.13,.30],[0,-.04,-3.65]);
+  p.box('black',[.337,.182,.061],[-.38,-.18,-3.783]);
+  for(let i=0;i<22;i++)p.box('aluminum',[.016,.008,.102],[-1.10+i*.105,.028,-3.738]);
   for(const x of [-.91,.91]){
     p.box('steel',[.12,.40,.11],[x,-.27,-3.49]);
     p.box('black',[.39,.19,.05],[x,.12,-3.70]);
-    for(const dx of [-.1,.1]){const lamp=new THREE.CylinderGeometry(.066,.066,.028,20);lamp.rotateX(Math.PI/2);lamp.translate(x+dx,.12,-3.742);p.add(dx<0?'taillight':'amber',lamp);}
+    for(const dx of [-.1,.1]){
+      const bezel=new THREE.CylinderGeometry(.075,.075,.024,20);bezel.rotateX(Math.PI/2);bezel.translate(x+dx,.12,-3.735);p.add('aluminum',bezel);
+      const lamp=new THREE.CylinderGeometry(.066,.062,.028,20);lamp.rotateX(Math.PI/2);lamp.translate(x+dx,.12,-3.745);p.add(x*dx<0?'taillight':'amber',lamp);
+    }
   }
   p.box('steel',[2.18,.10,.15],[0,-.48,-3.64]);
-  for(const x of [-.78,-.39,0,.39,.78])p.box('taillight',[.19,.035,.012],[x,-.46,-3.72]);
+  for(const x of [-.78,-.39,0,.39,.78])p.box('marker',[.19,.035,.012],[x,-.46,-3.72]);
   return p.finish();
 }
 
@@ -251,6 +281,7 @@ export function createMovingTruck(){
     rust:new THREE.MeshStandardMaterial({color:0x885432,roughness:.96,side:THREE.DoubleSide}),
     headlight:new THREE.MeshStandardMaterial({color:0xd9d8b6,emissive:0xffd38d,emissiveIntensity:.35,roughness:.35}),
     taillight:new THREE.MeshStandardMaterial({color:0x8f211c,emissive:0xe82e17,emissiveIntensity:.25,roughness:.45}),
+    marker:new THREE.MeshStandardMaterial({color:0x8f211c,emissive:0xe82e17,emissiveIntensity:.18,roughness:.45}),
     amber:new THREE.MeshStandardMaterial({color:0xbd7929,emissive:0xf5a229,emissiveIntensity:.18,roughness:.40}),
   };
   const deformed:{geometry:THREE.BufferGeometry;rest:Float32Array}[]=[];
@@ -312,7 +343,8 @@ export function createMovingTruck(){
       wheelAngle+=s.speed*Math.min(dt,.1)/spec.wheelRadius;
       wheels.forEach((w,i)=>{w.pivot.rotation.y=i<2?s.steering:0;w.pivot.position.y=-.08-(s.suspension?.[i]??spec.suspensionRest);w.spin.rotation.x=s.wheelAngles?.[i]??wheelAngle;});
       if(s.storrowDamage!==undefined)setDamage(s.storrowDamage,s.storrowDirection);
-      materials.headlight.emissiveIntensity=night?2.5:.35;materials.taillight.emissiveIntensity=s.braking?3.8:night?1.5:.25;materials.amber.emissiveIntensity=night?.8:.18;
+      materials.headlight.emissiveIntensity=night?2.5:.35;materials.taillight.emissiveIntensity=s.braking?3.8:night?1.5:.25;
+      materials.amber.emissiveIntensity=materials.marker.emissiveIntensity=night?.8:.18;
       for(const light of lights){light.intensity=night?44:0;light.visible=night;}
     },
     dispose(){

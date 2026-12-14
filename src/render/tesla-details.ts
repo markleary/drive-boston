@@ -117,12 +117,13 @@ export function addTeslaDetails(p:Parts,s:TeslaSurfaces){
     patch(p,'trim',lens,lampHood,.004);
     const inner=rounded([[.463,.166],[.644,.202],[.855,.231],[.851,.207],[.809,.171],[.725,.162],[.511,.163]],.12);
     patch(p,'glass',inner,lampHood,.006);
-    ribbon(p,'headlight',[[.470,.165],[.588,.164],[.686,.164],[.712,.167],[.732,.163],[.802,.172],[.835,.193],[.857,.228]],.0036,lampHood,.009,54);
+    ribbon(p,'headlight',[[.470,.165],[.588,.164],[.686,.164],[.712,.167],[.732,.163],[.802,.172],[.835,.193],[.857,.228]],.0075,lampHood,.010,54);
     // Projector chambers and subtle metallic dividers are visible under glass.
     for(const [x,y] of [[.573,.183],[.665,.191],[.758,.200]]){
       const projector=rounded([[x-.025,y-.007],[x+.025,y-.005],[x+.025,y+.008],[x-.025,y+.008]],.24);
       patch(p,'trim',projector,lampHood,.007);
-      line(p,'chrome',[[x-.018,y-.003],[x+.019,y-.002]],lampHood,.0007,.008,6);
+      line(p,'chrome',[[x-.022,y-.003],[x+.022,y-.002]],lampHood,.0018,.009,6);
+      ribbon(p,'headlight',[[x-.011,y+.002],[x,y+.004],[x+.012,y+.003]],.004,lampHood,.009,8);
     }
 
     // Outboard air curtain is a pointed, smoothly curved cutout, not a block.
@@ -152,10 +153,17 @@ export function addTeslaDetails(p:Parts,s:TeslaSurfaces){
     const tailHousing=rounded([[.337,.321],[.574,.365],[.785,.363],[.851,.329],[.849,.164],[.699,.145],[.530,.160],[.548,.192],[.781,.195],[.791,.304],[.569,.318]],.17);
     patch(p,'trim',tailHousing,tail,.005,.0007);
     const led:Q[]=[[.359,.327],[.576,.347],[.773,.346],[.822,.321],[.823,.189],[.691,.167],[.550,.177]];
-    ribbon(p,'taillight',led,.021,tail,.010,72);
+    ribbon(p,'taillight',led,.023,tail,.010,72);
     ribbon(p,'chrome',[[.480,.311],[.626,.320],[.783,.318],[.798,.289],[.797,.213]],.005,tail,.012,36);
-    // Small clear lower reversing lamp lies within the C, not outside the shell.
-    patch(p,'chrome',rounded([[.567,.210],[.768,.217],[.765,.230],[.576,.225]],.12),tail,.006);
+    // The Highland has a body-coloured centre within each C and a narrow
+    // smoked reverse strip. Vertical facets catch light at the outer turn.
+    patch(p,'glass',rounded([[.546,.196],[.779,.197],[.775,.241],[.573,.230]],.16),tail,.005);
+    patch(p,'chrome',rounded([[.565,.204],[.768,.211],[.765,.230],[.576,.221]],.12),tail,.008);
+    for(let i=0;i<11;i++){
+      const x=.588+i*.016;
+      line(p,'glass',[[x,.205],[x+.006,.231]],tail,.0012,.010,2);
+    }
+    ribbon(p,'chrome',[[.805,.210],[.806,.260],[.805,.302]],.006,tail,.012,20);
     // Quarter-panel part of the lens wraps toward the wheel as in the references.
     const quarterLens=cached((t,y,o=.004)=>{
       // Follow the main lens's outside edge. Starting at a constant x would
@@ -167,7 +175,8 @@ export function addTeslaDetails(p:Parts,s:TeslaSurfaces){
     patch(p,'trim',rounded([[0,.355],[1,.353],[.90,.223],[.13,.164]],.13),quarterLens,.006,.0007,true);
     patch(p,'taillight',rounded([[.20,.295],[.86,.312],[.76,.269],[.28,.252]],.12),quarterLens,.009,.0007);
     // Slim reflectors are inset into the upper border of the diffuser.
-    patch(p,'taillight',rounded([[.565,-.323],[.774,-.299],[.780,-.322],[.578,-.347]],.22),tail,.013);
+    patch(p,'trim',rounded([[.49,-.303],[.773,-.292],[.793,-.334],[.54,-.349]],.19),tail,.012);
+    patch(p,'taillight',rounded([[.518,-.315],[.764,-.304],[.765,-.322],[.566,-.334]],.20),tail,.016);
   }
 
   // Low central mouth, fitted grille slats, and a thin front splitter.
@@ -183,16 +192,19 @@ export function addTeslaDetails(p:Parts,s:TeslaSurfaces){
   // Rear camera is tucked under the trunk's horizontal lip.
   const camera=s.rear(0,.129),cameraGeo=new THREE.SphereGeometry(.010,10,6);cameraGeo.scale(1,.68,.55);cameraGeo.translate(camera[0],camera[1],camera[2]-.008);p.add('glass',cameraGeo);
 
-  // Shaped diffuser panel rises at each end, with a restrained lower lip.
+  // The raised centre section of the Performance diffuser rises back
+  // above the undertray, leaving a step between the centre and outer vanes.
   const diffuser=rounded([[-.818,-.426],[-.756,-.347],[-.611,-.319],[-.415,-.342],[.415,-.342],[.611,-.319],[.756,-.347],[.818,-.426],[.670,-.526],[-.670,-.526]],.17);
-  patch(p,'trim',diffuser,rear,.008);
-  ribbon(p,'rubber',[[-.75,-.472],[-.56,-.480],[-.38,-.506],[.38,-.506],[.56,-.480],[.75,-.472]],.017,rear,.014,46);
-  for(const x of [-.48,-.25,.25,.48]){
-    const base=s.rear(x,-.488);p.box('trim',[.010,.044,.15],[x,-.507,base[2]+.057]);
+  patch(p,'trim',diffuser,rear,.008,.002);
+  ribbon(p,'glass',[[-.78,-.421],[-.659,-.373],[-.40,-.385],[0,-.390],[.40,-.385],[.659,-.373],[.78,-.421]],.019,rear,.016,56);
+  ribbon(p,'rubber',[[-.75,-.472],[-.571,-.480],[-.445,-.457],[-.39,-.425],[.39,-.425],[.445,-.457],[.571,-.480],[.75,-.472]],.026,rear,.018,72);
+  for(const x of [-.51,-.38,-.19,.19,.38,.51]){
+    const base=s.rear(x,-.488);p.box('trim',[.012,.069,.159],[x,-.503,base[2]+.041],[.27,0,0]);
   }
   // Small Performance emblem, including its pinstripe starburst.
-  patch(p,'chrome',rounded([[.427,-.030],[.480,-.030],[.480,-.067],[.427,-.067]],.10),rear,.006);
-  for(let i=0;i<7;i++){const y=-.034-i*.0046;line(p,'trim',[[.432,y],[.453,-.049],[.475,y]],rear,.00065,.008,4);}
+  patch(p,'chrome',rounded([[-.422,-.021],[-.505,-.021],[-.505,-.073],[-.422,-.073]],.10),rear,.006);
+  patch(p,'glass',rounded([[-.425,-.024],[-.502,-.024],[-.502,-.070],[-.425,-.070]],.10),rear,.008);
+  for(let i=0;i<7;i++){const y=-.028-i*.006;line(p,'chrome',[[-.429,y],[-.463,-.047],[-.499,y]],rear,.001,.010,8);}
 
   // The carbon lip is a solid curved laminate. Only its leading underside is
   // seated against the trunk; the swept trailing edge lifts clear, exposing

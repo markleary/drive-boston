@@ -73,6 +73,9 @@ test('gamepad: start, drive, menus, vehicles and controller tips', async ({ page
   await press(page, 'Y');
   await expect.poll(async () => (await snapshot(page)).camera).toBe('hood');
   await press(page, 'Y');
+  await expect.poll(async () => (await snapshot(page)).camera).toBe('cockpit');
+  await press(page, 'Y');
+  await expect.poll(async () => (await snapshot(page)).camera).toBe('aerial');
   await press(page, 'Y');
   await expect.poll(async () => (await snapshot(page)).camera).toBe('chase');
 

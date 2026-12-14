@@ -42,7 +42,9 @@ const byHeight = (rows: Row[]) => curve(rows.map(([h, v]) => [H(h), v]));
 // lower edge of the paint (the sill between the wheels, a diagonal up to the tail's corner behind the rear one).
 const top = heights([[REAR, .812], [-2.0, .840], [-1.78, .872], [-1.35, .905], [-.9, .92], [0, .88], [.85, .830], [1.0, .806], [1.35, .742], [1.7, .676], [2.0, .612], [2.2, .552], [FRONT, .470]]);
 const crown = heights([[REAR, .800], [-2.0, .836], [-1.7, .872], [-1.35, .892], [-1.0, .890], [-.6, .872], [0, .842], [.6, .822], [1.0, .815], [1.35, .806], [1.6, .792], [1.85, .738], [2.05, .655], [2.25, .548], [FRONT, .462]]);
-const belt = heights([[REAR, .635], [-1.9, .64], [-1.35, .64], [-.6, .60], [.3, .585], [1.35, .60], [2.0, .50], [FRONT, .40]]);
+// The shoulder must roll down to a point above the wheel opening. A belt
+// lower than the arch folds the flank back onto itself and squares off the cut.
+const belt = heights([[REAR, .635], [-1.9, .64], [-1.35, .77], [-.87, .635], [-.6, .60], [.3, .585], [.92, .63], [1.35, .751], [1.78, .61], [2.0, .50], [FRONT, .40]]);
 const rocker = heights([[REAR, .30], [-1.35, .27], [1.35, .26], [FRONT, .235]]);
 const paintLow = heights([[REAR, .455], [-2.10, .355], [-1.95, .26], [-1.80, .18], [-1.35, .26], [-.98, .37], [-.7, .315], [0, .30], [.7, .30], [.95, .31], [1.35, .28], [1.75, .26], [2.1, .25], [FRONT, .235]]);
 // Plan view: half the width (turning in at each end to meet the panel there), the share of it the wing's crown lies
@@ -235,6 +237,11 @@ function shell(p: Parts, a: Parts) {
     [AXLE, -AXLE].forEach((axle, i) => {
       const rim = (angle: number): P => { const z = axle + Math.cos(angle) * ARCH[i], y = WHEEL_Y[i] + Math.sin(angle) * ARCH[i]; return [side(z, Math.max(y, paintLow(z))), y, z]; };
       patch(p, 'trim', 32, 3, (u, v) => { const [x, y, z] = rim(lerp(-.5, Math.PI + .5, u)); return [s * lerp(x - .002, Math.min(x - .30, .62), v), y, z]; }, s > 0);
+      // A vertical liner hides the far fender and sky through the tread gap.
+      patch(p, 'trim', 32, 1, (u, v) => {
+        const [x, y, z] = rim(lerp(-.5, Math.PI + .5, u));
+        return [s * Math.min(x - .30, .62), lerp(H(.13), y + .005, v), z];
+      });
     });
     // Sill: a blade under the door from the paint's edge, flaring out to a lip, and its return under the floor.
     const from = -AXLE + ARCH[1] - .02, to = AXLE - ARCH[0] + .02, flare = (z: number) => .014 + .03 * (1 - smooth(z, -.9, .2));
@@ -353,6 +360,7 @@ function nose(p: Parts, a: Parts) {
   patch(p, 'trim', 72, 2, (u, v) => lip(2 * u - 1, -.012, lerp(.15, .245, v)), true);
   // Oval badge on the nose, and the Trident standing in the mouth.
   const badge = new THREE.SphereGeometry(1, 12, 6); badge.scale(.028, .019, .006); badge.translate(...onEnd(1, 0, H(.432), -.004)); p.add('chrome', badge);
+  const emblem = trident(.029); emblem.translate(...onEnd(1, 0, H(.432), -.011)); a.add(BLUE, emblem);
   const grille = trident(.15); grille.translate(0, H(.278), warp(FRONT, 0, H(.278)) - .035); a.add(BLUE, grille);
   p.beam('trim', [0, H(.185), warp(FRONT, 0, H(.2)) - .04], [0, H(.215), warp(FRONT, 0, H(.2)) - .04], .008, 4);
 }
@@ -430,8 +438,8 @@ function cockpit(p: Parts) {
     const back = new THREE.SphereGeometry(1, 12, 8); back.scale(.215, .34, .075); back.rotateX(-.28); back.translate(x, H(.74), -.25); p.add('carbon', back);
     const head = new THREE.SphereGeometry(1, 10, 6); head.scale(.12, .09, .05); head.translate(x, H(1.04), -.33); p.add('carbon', head);
   }
-  const wheel = new THREE.TorusGeometry(.165, .015, 6, 24); wheel.rotateX(-.35); wheel.translate(-.37, H(.80), .56); p.add('rubber', wheel);
-  p.beam('trim', [-.37, H(.80), .56], [-.37, H(.76), .72], .03);
+  const wheel = new THREE.TorusGeometry(.165, .015, 6, 24); wheel.rotateX(-.35); wheel.translate(.37, H(.80), .56); p.add('rubber', wheel);
+  p.beam('trim', [.37, H(.80), .56], [.37, H(.76), .72], .03);
 }
 
 /** A fixed carbon wing with turned-down end plates, hung from two swan-neck pylons: flat plates with lightening
@@ -526,6 +534,6 @@ function trident(size: number) {
  * it; and where the plates and the rear script sit. */
 export const GT2_STRADALE = {
   ground: GROUND,
-  paint: 0xf4c400, sheen: 0x8fd0ff, wheel: 0x1c1d20, caliper: 0x1f4fd0, blue: 0x2a55d8, graphite: 0x2a2c2f, satin: 0x8d9094, tips: 0x6f6253,
+  paint: 0xf4c400, sheen: 0x8fd0ff, wheel: 0x49494d, caliper: 0x1f4fd0, blue: 0x2a55d8, graphite: 0x2a2c2f, satin: 0x8d9094, tips: 0x6f6253,
   plates: { front: onEnd(1, -.31, H(.272), -.03), rear: onEnd(-1, 0, H(.57), -.006), wordmark: onEnd(-1, 0, H(.735), -.004) },
 };
