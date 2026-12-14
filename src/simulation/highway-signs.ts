@@ -16,16 +16,21 @@ export const POST_ROOM=.4,POST_LEVEL=1.5,ROADSIDE_REACH=9;
  * that is the +n side, n = (-tz, tx) for travel along (tx, tz): the side a pavement record and `Road.roadway` list first and call "left",
  * as a plan read with z up names it. (`tunnelPointAt`'s `edge` is the roadway's extent on that same side.) */
 export function roadsidePoint(p:{x:number;z:number;yaw:number},offset:number){return{x:p.x-Math.cos(p.yaw)*offset,z:p.z+Math.sin(p.yaw)*offset};}
+/** Height of the exposed pavement at a proposed post, including its clearance margin. */
+export function laneHeightAt(city:CityData,road:Road,x:number,z:number,room=POST_ROOM){
+  if(road.points.length<2)return;
+  const hit=roadProjection(road,x,z),half=(road.elevations||road.tunnel?roadWidthAt(road,x,z):road.pavedWidth??road.width)/2;
+  if(hit.distance>=half+room)return;
+  if(road.tunnel){const along=tunnelStations(road),i=Math.min(hit.index,along.length-2);if(tunnelCoveredAt(road,along[i]+(along[i+1]-along[i])*hit.t))return;}
+  return sampleRoadElevation(city,road,x,z);
+}
 /** Whether (x, z) lies in the lanes of one of `roads` at the level `y`, or within `room` of them: a deck or an open cut by its own width, a
  * street by its measured roadway. A street far under a viaduct, a bridge overhead and a roofed tunnel stretch are no lanes a post at this
  * roadside stands in, and the paving beside a deck's lanes (`Road.roadway`) is shoulder or gore, where a post may stand. */
 export function inLanes(city:CityData,roads:readonly Road[],x:number,z:number,y:number,room=POST_ROOM){
   for(const road of roads){
-    if(road.points.length<2)continue;
-    const hit=roadProjection(road,x,z),half=(road.elevations||road.tunnel?roadWidthAt(road,x,z):road.pavedWidth??road.width)/2;
-    if(hit.distance>=half+room||Math.abs(sampleRoadElevation(city,road,x,z)-y)>POST_LEVEL)continue;
-    if(road.tunnel){const along=tunnelStations(road),i=Math.min(hit.index,along.length-2);if(tunnelCoveredAt(road,along[i]+(along[i+1]-along[i])*hit.t))continue;}
-    return true;
+    const height=laneHeightAt(city,road,x,z,room);
+    if(height!==undefined&&Math.abs(height-y)<=POST_LEVEL)return true;
   }
   return false;
 }

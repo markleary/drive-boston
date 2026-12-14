@@ -22,7 +22,7 @@ export function addTobinBridgeDetails(scene:THREE.Object3D,city:CityData,headlig
   const concrete=new THREE.MeshStandardMaterial({color:'#aaa28b',roughness:.94});
   const paleConcrete=new THREE.MeshStandardMaterial({color:'#bcb49b',roughness:.92});
   const paint=new THREE.MeshStandardMaterial({color:'#e6e6d5',roughness:.88});
-  inheritRoadHeadlights(headlightSource,paint);
+  inheritRoadHeadlights(headlightSource,paint,true);
   const steel=new THREE.MeshStandardMaterial({color:'#65716e',roughness:.52,metalness:.55});
   const lamps=new THREE.MeshStandardMaterial({color:'#fff3d3',emissive:'#ffd89c',emissiveIntensity:.2,roughness:.42});
   const batches=new PartBatches(256),solid=new TriangleWriter(),matrix=new THREE.Matrix4(),rotation=new THREE.Quaternion(),unit=new THREE.Vector3(1,1,1),axis=new THREE.Vector3(0,0,1);

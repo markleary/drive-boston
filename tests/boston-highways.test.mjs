@@ -2,15 +2,19 @@ import './helpers/npc-fleet.mjs';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import * as THREE from 'three';
-import {loadMetroCity,readJson} from './helpers/metro-city.mjs';
+import {loadMetroCity,read,readJson} from './helpers/metro-city.mjs';
+import {loadTile} from '../src/simulation/city-tiles.ts';
+import {isTunnelPassageFar} from '../src/simulation/tunnel-passages.ts';
+import {surveyDeckIndex} from '../src/simulation/survey-deck-lanes.ts';
 import {addTunnels,highwayLegend} from '../src/render/tunnels.ts';
 import {isHighwayDeck,isMotorway,openStretches,stations} from '../src/simulation/motorway.ts';
-import {inTunnelPortal,tunnelCoveredAt,tunnelGeometry,tunnelPointAt,tunnelStations,tunnelSurfaceLandingAt} from '../src/simulation/tunnels.ts';
+import {inOpenSkyClearance,inTunnelPortal,tunnelCoveredAt,tunnelGeometry,tunnelPointAt,tunnelStations,tunnelSurfaceLandingAt} from '../src/simulation/tunnels.ts';
 import {deckUndersideAt,roadProjection,roadWidthAt,sampleRoadElevation} from '../src/simulation/road-surfaces.ts';
 import {planI93ExitSigns,EXIT_SIGN_POST} from '../src/simulation/i93-exit-signs.ts';
 import {planEntranceSigns,entranceGantry,entranceSignStands,ENTRANCE_CLEARANCE,ENTRANCE_PANEL,GANTRY_SETBACK} from '../src/simulation/entrance-signs.ts';
 import {planHighwaySigns,warningLegend,clearRoadside,inLanes,roadsidePoint,POST_ROOM,ROADSIDE_REACH,WARNING_POST} from '../src/simulation/highway-signs.ts';
-import {highwayMasts,mastHead,MAST_ARM,MAST_HEIGHT,MAST_LIGHT,MAST_OUT,MAST_SPACING,STREET_LIGHT} from '../src/simulation/highway-lighting.ts';
+import {createHighwayMastPlanner,highwayMasts,mastHead,MAST_ARM,MAST_HEIGHT,MAST_LIGHT,MAST_OUT,MAST_SPACING,STREET_LIGHT} from '../src/simulation/highway-lighting.ts';
+import {roadCells} from '../src/simulation/road-cells.ts';
 import {roadGraph} from '../src/simulation/traffic.ts';
 import {sampleElevation} from '../src/simulation/terrain.ts';
 
@@ -71,18 +75,41 @@ test('Storrow Drive\'s warnings stand on their records in the open',()=>{
   assert.deepEqual(planHighwaySigns({roads}),[]);
 });
 
-test('the Turnpike is lit along its carriageways and Storrow Drive and the ramps are not',()=>{
+test('highway masts follow carriageways and ramps, clear of tunnel portals and overhead bridges',()=>{
   const masts=highwayMasts(deck('i90-eb-01',line(0,400)));
   assert.equal(masts.length,400/MAST_SPACING);assert.ok(masts.every(m=>Math.abs(m.z-(15.2/2+.55))<1e-9&&m.y===2),'on the right of eastbound traffic, at the pavement edge');
   assert.ok(Math.abs(masts[1].x-masts[0].x-MAST_SPACING)<1e-9);
   const west=highwayMasts(deck('i90-wb-01',line(400,0)));assert.ok(west.every(m=>Math.abs(m.z+(15.2/2+.55))<1e-9),'and on the other side going west');
   const roofed=highwayMasts(cut('i90-eb-02',line(0,400),[[100,300]]));
   assert.ok(roofed.length&&roofed.every(m=>m.x<100-MAST_SPACING/2+1e-9||m.x>300+MAST_SPACING/2-1e-9),'none under a roof nor at its portal');
-  assert.deepEqual(highwayMasts({...deck('storrow-eb-01',line(0,400)),name:'Storrow Drive East'}),[]);
+  assert.deepEqual(highwayMasts(cut('tunnel',line(0,400),undefined)),[],'an omitted coverage list means a full roof');
+  assert.deepEqual(highwayMasts(cut('short-roof',line(0,80),[[22,26]])).map(m=>m.x),[60]);
+  assert.deepEqual(highwayMasts(deck('storrow-eb-01',line(0,400))),masts);
+  assert.deepEqual(highwayMasts(deck('leverett',line(0,400),{lanes:undefined})),masts);
+  assert.deepEqual(highwayMasts(deck('i93-nb-01',line(0,95))).map(m=>m.x),[27.5,67.5],'centred on a split record');
+  const short=highwayMasts(deck('short-link',line(0,16),{kind:'motorway_link'}));
+  assert.ok(short.length===1&&Math.abs(short[0].x-8)<1e-9);
+  for(const other of [{kind:'primary'},{elevations:undefined},{surveyDeck:'zakim'},{bridge:{id:'tobin'}}])
+    assert.deepEqual(highwayMasts(deck('other',line(0,400),other)),[]);
   // A street bridge over the road: no mast under its slab (the underside of whatever stands over a point, as deckUndersideAt gives it).
   const bridged=highwayMasts(deck('i90-eb-01',line(0,400)),(x,z,above)=>x>170&&x<190?above+2:Infinity);
   assert.equal(bridged.length,masts.length-1);assert.ok(!bridged.some(m=>m.x>170&&m.x<190)&&highwayMasts(deck('i90-eb-01',line(0,400)),()=>Infinity).length===masts.length);
-  assert.deepEqual(highwayMasts({...deck('i90-eb-exit-131',line(0,400)),kind:'motorway_link'}),[]);
+});
+
+test('one row of masts on a shared shoulder, no pole through a survey deck or suspended beyond the road',()=>{
+  const main=deck('main',line(0,400)),points=line(80,320,10.1);
+  const ramp=deck('ramp',points,{kind:'motorway_link',width:5,deckWidths:undefined,lanes:1});
+  const plan=(roads,surveyRoads=[])=>createHighwayMastPlanner({roads,surveyRoads},roadCells(roads).near);
+  for(const roads of [[main,ramp],[ramp,main]]){
+    const planner=plan(roads),masts=roads.flatMap(planner);
+    assert.equal(masts.length,10,'the shifted mainline lamps also cover the adjacent ramp');
+    assert.deepEqual(planner(ramp),[]);
+  }
+  const upper={...ramp,elevations:points.map(()=>9),surveyDeck:'zakim'};
+  assert.deepEqual(plan([main],[upper])(main).map(m=>m.x),[20,60,340,380],'the upper deck has no generated road in the tile index');
+  // A covering road above the shoulder must not push a pole out over thin air.
+  const over={...upper,surveyDeck:undefined,points:line(80,320,10.6)};
+  assert.deepEqual(plan([main,over])(main).map(m=>m.x),[20,60,340,380]);
 });
 
 test('no roadside post stands in a lane at its own level: a sign or a mast stands beyond the ramp beside its road',()=>{
@@ -175,6 +202,7 @@ test('a cut\'s wall or curb keeps out of the pavement of a deck that runs its wa
 
 // ---- the installed package
 const city=await loadMetroCity({tiles:[]});
+const planMasts=createHighwayMastPlanner(city,roadCells(city.roads).near);
 const highway=city.roads.filter(r=>/^(i90|storrow|route1a)-/.test(r.id)),byId=new Map(highway.map(r=>[r.id,r]));
 const family=prefix=>highway.filter(r=>new RegExp(`^${prefix}-\\d+$`).test(r.id)).sort((a,b)=>Number(a.id.split('-').at(-1))-Number(b.id.split('-').at(-1)));
 
@@ -219,18 +247,40 @@ test('exit signs and lighting masts stand on the installed carriageways in the o
   assert.ok(signs.some(s=>s.rampId==='i90-eb-exit-131'&&s.number==='131')&&signs.some(s=>s.rampId==='i90-wb-exit-131'),'Exit 131 is signed both ways');
   assert.ok(signs.some(s=>s.rampId.startsWith('storrow-')&&!s.number));
   assert.ok(signs.every(s=>!(s.road.tunnel&&tunnelCoveredAt(s.road,s.station))));
-  let masts=0,lit=0;
-  for(const road of highway){
-    const list=highwayMasts(road);masts+=list.length;lit+=list.length>0;
-    assert.ok(list.every(m=>Number.isFinite(m.x+m.y+m.z)));if(!/^i90-(eb|wb)-\d+$/.test(road.id))assert.equal(list.length,0,`${road.id} carries no masts`);
+  for(const [pattern,minimum] of [[/^i90-(eb|wb)-\d+$/,450],[/^i93-(nb|sb)-\d+$/,350],[/^storrow-(eb|wb)-\d+$/,130],[/^leverett-/,60],[/^route1a-/,20],[/^central-artery-/,25]]){
+    const lit=city.roads.filter(r=>pattern.test(r.id)).flatMap(planMasts);
+    assert.ok(lit.length>=minimum,`${pattern} has ${lit.length} masts`);
   }
-  assert.ok(masts>350&&lit>60,`the Turnpike is lit along its length (${masts} masts on ${lit} records)`);
+  assert.ok(city.roads.filter(r=>r.kind==='motorway_link').flatMap(planMasts).length>550);
+  assert.deepEqual([...city.surveyRoads,...city.roads.filter(r=>r.bridge?.id==='tobin')].flatMap(planMasts),[]);
+});
+
+test('buildings clear the poles and heads, including the cutouts at the Zakim portal',()=>{
+  let cutouts=0;
+  for(const road of city.roads)for(const m of planMasts(road))for(const p of [m,mastHead(m)]){
+    const b=city.index.at(p.x,p.z);
+    if(!b||b.base>=m.y+MAST_HEIGHT||b.base+b.height<=p.y-.3)continue;
+    assert.ok(isTunnelPassageFar(`${b.tx}_${b.tz}`,b)&&inOpenSkyClearance(city,p.x,p.z),`mast of ${road.id} intersects a building`);
+    cutouts++;
+  }
+  assert.ok(cutouts>0,'the open approaches at the tunnel mouth retain lights');
+});
+
+test('the Zakim survey deck and the ramps crossing Leverett clear the highway poles and their heads',async()=>{
+  const tile=await loadTile(city,0,-3,read),bridge=tile.buildings.find(b=>b.landmark==='zakim-bridge');
+  const index=surveyDeckIndex(tile.geometry.get(bridge.id));
+  // Look for an upper slab between 2 and 12 m over the road, including the shoulders beyond
+  // the traffic traces and the lower ramps which have no traffic record at all.
+  for(const road of city.roads)for(const m of planMasts(road))for(const p of [m,mastHead(m)]){
+    const y=index.deck(p.x,p.z,m.y+7,5);
+    assert.ok(Number.isNaN(y),`mast of ${road.id} at ${p.x.toFixed(1)}, ${p.z.toFixed(1)} under the survey deck at ${y}`);
+  }
 });
 
 test('no sign post and no mast stands in a lane on the installed package, and each stands on the right of its traffic',()=>{
   // the lanes of the roads around a point, as the tile builder asks for them
   const CELL=200,cells=new Map(),box=new Map();
-  for(const road of city.roads){
+  for(const road of [...city.roads,...city.surveyRoads]){
     let a=Infinity,b=-Infinity,c=Infinity,d=-Infinity;for(const [x,z] of road.points){a=Math.min(a,x);b=Math.max(b,x);c=Math.min(c,z);d=Math.max(d,z);}box.set(road,[a,b,c,d]);
     for(let i=Math.floor(a/CELL);i<=Math.floor(b/CELL);i++)for(let j=Math.floor(c/CELL);j<=Math.floor(d/CELL);j++){const key=`${i},${j}`;if(!cells.has(key))cells.set(key,[]);cells.get(key).push(road);}
   }
@@ -253,17 +303,23 @@ test('no sign post and no mast stands in a lane on the installed package, and ea
     if(road.roadway)assert.ok(place.post>=approach.edge+out-1e-9&&approach.edge>=approach.width/2);
     if(place.post>approach.edge+out+1e-9)moved++;
   }
-  const overhead=(x,z,above)=>deckUndersideAt(city,x,z,above);let masts=0,shifted=0;
-  for(const road of highway){
-    const plain=highwayMasts(road,overhead),placed=highwayMasts(road,overhead,lanes);masts+=placed.length;assert.ok(placed.length<=plain.length);
+  let masts=0,shifted=0;
+  for(const road of city.roads){
+    const plain=highwayMasts(road),placed=planMasts(road);masts+=placed.length;assert.ok(placed.length<=plain.length);
     for(const m of placed){
+      assert.ok(Number.isFinite(m.x+m.y+m.z+m.yaw));
       assert.deepEqual(inLane(m.x,m.z,m.y),[],`a mast of ${road.id} at ${m.x.toFixed(0)}, ${m.z.toFixed(0)}`);assert.ok(right(road,m.x,m.z),`a mast of ${road.id} stands on the right of its traffic`);
       assert.deepEqual(through(m.x,m.z,m.y,MAST_HEIGHT),[],`a mast of ${road.id} at ${m.x.toFixed(0)}, ${m.z.toFixed(0)} comes up through a pavement`);
+      const mount=roadsidePoint(m,-1);
+      assert.ok(around(m.x,m.z).some(r=>{
+        const width=r.elevations?roadWidthAt(r,mount.x,mount.z):r.pavedWidth??r.width;
+        return roadProjection(r,mount.x,mount.z).distance<width/2&&Math.abs(sampleRoadElevation(city,r,mount.x,mount.z)-m.y)<.2;
+      }),`the mast of ${road.id} reaches its support`);
       const head=mastHead(m);assert.ok(lanes(head.x,head.z,m.y),`the luminaire of the mast of ${road.id} at ${m.x.toFixed(0)}, ${m.z.toFixed(0)} hangs over a lane`);
       if(!plain.some(p=>Math.hypot(p.x-m.x,p.z-m.z)<1e-6))shifted++;
     }
   }
-  assert.ok(masts>350,`${masts} masts`);
+  assert.ok(masts>1700,`${masts} masts`);
   // (13 masts stood in the lane of a ramp beside their carriageway, and the CARS ONLY sign at the University Road exit in the exit's)
   assert.ok(moved>=1&&shifted>=5,`${moved} signs and ${shifted} masts stand beyond a ramp beside their road`);
 });

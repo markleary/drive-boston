@@ -6,11 +6,11 @@ import {PLAYER_CARS} from '../simulation/player-cars.ts';
 // Cover the local fleet and most of the fog range around the observer.
 const CELL_SIZE=24, GRID_SIZE=80, SLOTS=16;
 const BEAM_LENGTH=36, BEAM_SPREAD=.115, BEAM_EDGE=.8, BEAM_HEIGHT=1.4;
-const headlightShaders=new WeakMap<THREE.Material,(material:THREE.Material)=>void>();
+const headlightShaders=new WeakMap<THREE.Material,(material:THREE.Material,highway?:boolean)=>void>();
 
 /** Keep the same lighting on alternate finishes and polygon-offset deck materials. */
-export function inheritRoadHeadlights(source:THREE.Material|undefined,target:THREE.Material){
-  if(source)headlightShaders.get(source)?.(target);
+export function inheritRoadHeadlights(source:THREE.Material|undefined,target:THREE.Material,highway=false){
+  if(source)headlightShaders.get(source)?.(target,highway);
 }
 
 /** Project the fleet's low beams onto the visible pavement. Each fragment
@@ -35,12 +35,15 @@ export function createRoadHeadlights(fleet:number){
   const upload=()=>{cellTexture.needsUpdate=true;poseTexture.needsUpdate=true;};
   upload();
 
-  function apply(material:THREE.Material){
+  function apply(material:THREE.Material,highway=false){
     headlightShaders.set(material,apply);
     registerContextTexture(material,cellTexture);
     registerContextTexture(material,poseTexture);
     material.onBeforeCompile=shader=>{
       shader.uniforms.roadHeadlightsEnabled=enabled;
+      // The eight nearest lights shade the car, rails and individual pools.
+      // Keep the lanes legible between masts and beyond those pools.
+      shader.uniforms.highwayFill={value:highway ? .22 : 0};
       shader.uniforms.roadHeadlightCells={value:cellTexture};
       shader.uniforms.roadHeadlightPoses={value:poseTexture};
       shader.uniforms.roadHeadlightOrigin={value:origin};
@@ -62,6 +65,7 @@ export function createRoadHeadlights(fleet:number){
       shader.fragmentShader=`
         varying vec3 vHeadlightRoadPosition;
         uniform bool roadHeadlightsEnabled;
+        uniform float highwayFill;
         uniform sampler2D roadHeadlightCells;
         uniform highp sampler2D roadHeadlightPoses;
         uniform vec2 roadHeadlightOrigin;
@@ -102,7 +106,7 @@ export function createRoadHeadlights(fleet:number){
       `+shader.fragmentShader.replace('#include <opaque_fragment>',`
         if(roadHeadlightsEnabled){
           float headlight=roadHeadlightIrradiance(vHeadlightRoadPosition);
-          outgoingLight+=diffuseColor.rgb*vec3(2.5,2.32,2.02)*headlight;
+          outgoingLight+=diffuseColor.rgb*(vec3(2.5,2.32,2.02)*headlight+vec3(1.0,0.82,0.63)*highwayFill);
         }
         // Project onto the pavement itself. A shadow card could clip the
         // crown, float beside a crest or follow the car through a jump.

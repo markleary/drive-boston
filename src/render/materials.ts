@@ -4,6 +4,7 @@ import { architectureFor } from './neighborhood-profiles.ts';
 import { applyWindowInteriors, interiorLighting, setInteriorLighting, windowGrid, windowRowFits } from './window-interiors.ts';
 import { isReligiousBuilding } from '../simulation/building-identities.ts';
 import { createHouseMaterials, type HouseMaterials } from './house-materials.ts';
+import { createZakimLighting } from './zakim-lighting.ts';
 import { createRoadMaterials } from './road-materials.ts';
 
 export interface FacadeStyle {
@@ -402,13 +403,14 @@ export function createMaterials(mobile=false) {
   const church = landmarkMasonry('#907258',22,24);
   const roof = roofFinish();
   const roads = createRoadMaterials(mobile,seeded(17));
+  const zakim = createZakimLighting();
   const sidewalk = paving();
   const brick = brickPaving();
   // Northern house paint and roofs are painted on first use (a northern tile streaming in).
   let houseMaterials: HouseMaterials | undefined, lighting: LightingMode = 'golden';
-  return { facades, glass, library, church, roof, ...roads, sidewalk, brick,
+  return { facades, glass, library, church, roof, ...roads, sidewalk, brick, zakim,
     houses() { if (!houseMaterials) { houseMaterials = createHouseMaterials(mobile); houseMaterials.facade.emissiveIntensity = lighting === 'night' ? .78 : .008; } return houseMaterials; },
-    setLighting(mode: LightingMode) { lighting = mode; setInteriorLighting(mode); for (const m of facades) m.emissiveIntensity = mode === 'night' ? .78 : .008; if (houseMaterials) houseMaterials.facade.emissiveIntensity = mode === 'night' ? .78 : .008; },
+    setLighting(mode: LightingMode) { lighting = mode; zakim.setNight(mode === 'night'); setInteriorLighting(mode); for (const m of facades) m.emissiveIntensity = mode === 'night' ? .78 : .008; if (houseMaterials) houseMaterials.facade.emissiveIntensity = mode === 'night' ? .78 : .008; },
     interiors() { const v = interiorLighting.value; return { styles: facades.filter(m => m.userData.windowInteriors).length, glow: v.x, litFraction: v.y, daylight: v.z }; },
   };
 }

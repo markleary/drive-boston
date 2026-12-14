@@ -388,7 +388,7 @@ export async function createWorld(renderer:THREE.WebGLRenderer,scene:THREE.Scene
         let j=count<slots?count++:slots-1;while(j>0&&nearDistances[j-1]>d){nearDistances[j]=nearDistances[j-1];nearLamps[j]=nearLamps[j-1];j--;}
         nearDistances[j]=d;nearLamps[j]=i;
       }
-      // Each light hangs where its lamp shines from, with that lamp's strength and reach: a street lamp's globe, or a Turnpike luminaire 10 m up.
+      // Each light hangs where its lamp shines from, with that lamp's strength and reach: a street lamp's globe, or a highway luminaire 10 m up.
       localLights.forEach((l,i)=>{
         if(i>=count){l.intensity=0;return;}
         const lamp=lampAt(nearLamps[i]),light=lamp.light??STREET_LIGHT;
