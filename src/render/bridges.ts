@@ -8,6 +8,7 @@ import {TriangleWriter} from './geometry-writer.ts';
 import {signMaterial} from './tunnels.ts';
 import {drain,due,type Pace} from './pacing.ts';
 import {inheritRoadHeadlights} from './road-headlights.ts';
+import {highwayMaterial} from './road-materials.ts';
 
 /** The precast barriers' concrete (a closure's row, a median's), and the other materials of the highway closures, shared by every tile. */
 let precast:THREE.Material|undefined,shared:{barrier:THREE.Material;amber:THREE.Material;metal:THREE.Material;sign:THREE.Material}|undefined;
@@ -43,12 +44,15 @@ export function* roadStructureSteps(scene:THREE.Object3D,city:CityData,asphalt?:
   const paint=new THREE.MeshStandardMaterial({color:'#dbd9bc',roughness:.87});
   asphalt??=new THREE.MeshStandardMaterial({color:'#50565a',roughness:.94});
   const decks:THREE.BufferGeometry[]=[],slabs:THREE.BufferGeometry[]=[],markings:THREE.BufferGeometry[]=[],rails:THREE.BufferGeometry[]=[],piers:THREE.BufferGeometry[]=[];
+  const highwayDecks:THREE.BufferGeometry[]=[],highwayMarkings:THREE.BufferGeometry[]=[];
   const yellow:THREE.BufferGeometry[]=[],jerseys:THREE.BufferGeometry[]=[],glints:THREE.BufferGeometry[]=[];let closures=0,medians=0;
   for(const road of structures){
     if(!road.elevations||road.tunnel)continue;
     if(due(pace))yield;
+    const highway=road.kind==='motorway'||road.kind==='motorway_link';
+    const stripes=highway?highwayMarkings:markings;
     const deck=roadDeckGeometry(city,road,road.width,.025),top=new THREE.BufferGeometry();
-    top.setAttribute('position',new THREE.BufferAttribute(deck.vertices,3));top.setAttribute('uv',new THREE.BufferAttribute(deck.uv,2));top.setIndex(new THREE.BufferAttribute(deck.indices,1));top.computeVertexNormals();decks.push(top);
+    top.setAttribute('position',new THREE.BufferAttribute(deck.vertices,3));top.setAttribute('uv',new THREE.BufferAttribute(deck.uv,2));top.setIndex(new THREE.BufferAttribute(deck.indices,1));top.computeVertexNormals();(highway?highwayDecks:decks).push(top);
     const slab=roadSlabGeometry(city,road),base=new THREE.BufferGeometry();base.setAttribute('position',new THREE.BufferAttribute(slab.vertices,3));base.setIndex(new THREE.BufferAttribute(slab.indices,1));base.computeVertexNormals();slabs.push(base);
     if(due(pace))yield;
     const surface=(x:number,z:number)=>sampleRoadElevation(city,road,x,z),lanes=laneMarkings(city,road,continuationCity);
@@ -56,7 +60,7 @@ export function* roadStructureSteps(scene:THREE.Object3D,city:CityData,asphalt?:
       // A highway deck paints its own lanes instead of the edge lines and centre dash below.
       const white=new TriangleWriter(),amber=new TriangleWriter();
       for(const line of lanes)paintLine(line.color==='yellow'?amber:white,line.points,surface);
-      markings.push(white.geometry());yellow.push(amber.geometry());
+      stripes.push(white.geometry());yellow.push(amber.geometry());
     }
     const closure=closedEndBarriers(city,road);
     if(closure){
@@ -78,12 +82,12 @@ export function* roadStructureSteps(scene:THREE.Object3D,city:CityData,asphalt?:
     if(!lanes.length)for(const edge of bridgeEdgeSections(city,road,.55)){
       const dx=edge.b[0]-edge.a[0],dz=edge.b[1]-edge.a[1],lengthSquared=dx*dx+dz*dz;
       const edgeHeight=(x:number,z:number)=>edge.ya+(edge.yb-edge.ya)*Math.max(0,Math.min(1,((x-edge.a[0])*dx+(z-edge.a[1])*dz)/(lengthSquared||1)));
-      markings.push(drapedRibbon(city,[edge.a,edge.b],.13,.04,edgeHeight));
+      stripes.push(drapedRibbon(city,[edge.a,edge.b],.13,.04,edgeHeight));
     }
     let distance=0;
     if(!lanes.length&&road.width>8&&road.id!==city.tobinBridge?.lowerRoadId&&road.id!==city.tobinBridge?.upperRoadId)for(let i=1;i<road.points.length;i++){
       const a=road.points[i-1],b=road.points[i],dx=b[0]-a[0],dz=b[1]-a[1],length=Math.hypot(dx,dz);
-      if(Math.floor(distance/5)%2===0)markings.push(drapedRibbon(city,[a,b],.12,.04,surface));distance+=length;
+      if(Math.floor(distance/5)%2===0)stripes.push(drapedRibbon(city,[a,b],.12,.04,surface));distance+=length;
     }
     if(due(pace))yield;
     for(const p of bridgeBarriers(city,road,continuationCity)){
@@ -105,7 +109,11 @@ export function* roadStructureSteps(scene:THREE.Object3D,city:CityData,asphalt?:
   }
   const lanePaint=yellow.length?new THREE.MeshStandardMaterial({color:'#d9b443',roughness:.87}):paint;
   inheritRoadHeadlights(asphalt,paint);
-  if(lanePaint!==paint)inheritRoadHeadlights(asphalt,lanePaint);
+  if(lanePaint!==paint)inheritRoadHeadlights(asphalt,lanePaint,true);
+  if(highwayDecks.length){
+    for(const mesh of mergeSpatialGeometries(highwayDecks,highwayMaterial(asphalt))){mesh.castShadow=mesh.receiveShadow=true;group.add(mesh);}
+    for(const mesh of mergeSpatialGeometries(highwayMarkings,highwayMaterial(paint))){mesh.receiveShadow=true;group.add(mesh);}
+  }
   const {barrier,amber}=closures?closureMaterials():{barrier:medians?precastMaterial():concrete,amber:paint};
   for(const [geometries,material]of [[decks,asphalt],[slabs,steel],[markings,paint],[yellow,lanePaint],[rails,concrete],[piers,concrete],[jerseys,barrier],[glints,amber]]as const){
     for(const mesh of mergeSpatialGeometries(geometries,material)){mesh.castShadow=geometries!==markings&&geometries!==yellow&&geometries!==glints;mesh.receiveShadow=true;group.add(mesh);}

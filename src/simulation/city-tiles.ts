@@ -74,7 +74,7 @@ export async function resolveCity(city: CityData, read: Reader, mobile = false):
   // the separate park-side Charlesbank Road is not this pair of carriageways.
   for(const road of city.roads){const direction=STORROW_SOURCE_CARRIAGEWAYS[road.id];if(direction){road.name=`Storrow Drive ${direction==='east'?'East':'West'}`;road.kind='motorway';}}
   // A survey-deck trace is a graph edge over a mesh that draws and collides by
-  // itself: keep it out of every road consumer except traffic, GPS and labels.
+  // itself. Only traffic, GPS, labels and mast clearance use these traces.
   if(city.roads.some(r=>r.surveyDeck)){city.surveyRoads=[...(city.surveyRoads??[]),...city.roads.filter(r=>r.surveyDeck)];city.roads=city.roads.filter(r=>!r.surveyDeck);}
   if (!tiles || !far) return city;
   const metro = city as MetroCity; metro.far = far; metro.landmarkBuildings ??= []; metro.buildings = []; metro.curbs ??= []; metro.parkPaths ??= []; metro.index = new BuildingIndex(far);

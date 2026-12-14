@@ -43,7 +43,7 @@ import { createEntranceSign } from './entrance-signs';
 import { planEntranceSigns, entranceSignStands } from '../simulation/entrance-signs';
 import { createWarningSign } from './highway-signs';
 import { WARNING_POST, clearRoadside, inLanes, planHighwaySigns } from '../simulation/highway-signs';
-import { highwayMasts, mastHead, MAST_ARM, MAST_HEIGHT, MAST_LIGHT, type LampLight } from '../simulation/highway-lighting';
+import { createHighwayMastPlanner, type HighwayMast, mastHead, MAST_ARM, MAST_HEIGHT, MAST_LIGHT, type LampLight } from '../simulation/highway-lighting';
 import { deckUndersideAt } from '../simulation/road-surfaces';
 import { POLE_HEIGHT, POLE_RADIUS } from '../simulation/street-signs';
 import { roadStructureSteps } from './bridges';
@@ -159,6 +159,7 @@ export function createTileBuilder(ctx: TileContext) {
     for (let cx = Math.floor(minX / CELL); cx <= Math.floor(maxX / CELL); cx++) for (let cz = Math.floor(minZ / CELL); cz <= Math.floor(maxZ / CELL); cz++) { const key = cellKey(cx, cz), list = map.get(key); if (list) list.push(item); else map.set(key, [item]); }
   };
   const roadIndex = roadCells(city.roads, CELL), roadBounds = roadIndex.boxes, roadsNear = roadIndex.near;
+  const planMasts = createHighwayMastPlanner(city, roadsNear);
   for (const signal of city.signals) spread(signalCells, signal, signal[0], signal[0], signal[1], signal[1]);
   const areaBounds = new Map<CityArea, Bounds>();
   for (const [list, map] of [[city.parks ?? [], parkCells], [city.water ?? [], waterCells]] as const) for (const area of list) { if (!area.rings[0]?.length) continue; const b = areaBoundsOf(area); areaBounds.set(area, b); spread(map, area, b.minX, b.maxX, b.minZ, b.maxZ); }
@@ -206,8 +207,8 @@ export function createTileBuilder(ctx: TileContext) {
       for (const isRoof of [false, true]) {
         if (due(pace)) yield 'survey';
         const geometry = tileShellGeometry(survey, zakim, isRoof); if (!geometry) continue;
-        const material = landmarkShellMaterial(zakim, isRoof, materials) ?? materials.roof;
-        const mesh = new THREE.Mesh(geometry, material);
+        const source = landmarkShellMaterial(zakim, isRoof, materials) ?? materials.roof;
+        const mesh = new THREE.Mesh(geometry, materials.zakim.finish(source));
         mesh.name = 'Boston surveyed buildings'; mesh.castShadow = true; mesh.receiveShadow = true;
         computeBounds(geometry, false); meshes.push(mesh); shell.add(mesh);
       }
@@ -307,11 +308,18 @@ export function createTileBuilder(ctx: TileContext) {
       const approach = clearRoadside(place.approach, WARNING_POST, (x, z) => lanes(x, z, place.approach.y));
       if (approach) group.add(createWarningSign({ ...place, approach }, height, signSteel));
     }
-    // The Turnpike's lighting masts: a pole at the right edge, an arm over the lanes and a luminaire that glows with
-    // the street lamps at night; the pooled night lights hang in the nearest luminaires as they do in a street lamp's globe.
-    const masts = ownedRoads.flatMap(road => highwayMasts(road, (x, z, above) => deckUndersideAt(city, x, z, above), lanes));
+    // A mast's local light shares the same pool as the street lamps.
+    const masts: HighwayMast[] = [];
+    for (const road of ownedRoads) {
+      if (due(pace)) yield 'structures';
+      masts.push(...planMasts(road));
+    }
     if (masts.length) {
-      const poles = new THREE.InstancedMesh(new THREE.CylinderGeometry(.09, .14, MAST_HEIGHT, 8), ctx.iron, masts.length), arms = new THREE.InstancedMesh(new THREE.BoxGeometry(MAST_ARM, .09, .11), ctx.iron, masts.length), heads = new THREE.InstancedMesh(new THREE.BoxGeometry(.95, .12, .38), ctx.lampMat, masts.length), post = new THREE.Object3D();
+      // The post stands just outside the slab. Seat it on a short bracket
+      // that reaches back under the deck, in the same instanced draw.
+      const pole = mergeGeometries([new THREE.CylinderGeometry(.09, .14, MAST_HEIGHT, 8),
+        new THREE.BoxGeometry(1.4, .36, .48).translate(.48, .14 - MAST_HEIGHT / 2, 0)]);
+      const poles = new THREE.InstancedMesh(pole, ctx.iron, masts.length), arms = new THREE.InstancedMesh(new THREE.BoxGeometry(MAST_ARM, .09, .11), ctx.iron, masts.length), heads = new THREE.InstancedMesh(new THREE.BoxGeometry(.95, .12, .38), ctx.lampMat, masts.length), post = new THREE.Object3D();
       masts.forEach((m, i) => {
         // Local +x points across the road from the mast toward the lanes.
         post.rotation.set(0, m.yaw, 0); post.scale.set(1, 1, 1);
@@ -322,7 +330,7 @@ export function createTileBuilder(ctx: TileContext) {
         // The lamp is the road under that head, like a street lamp's foot; its night light hangs MAST_LIGHT.rise over it, in the head.
         highwayLamps.push(Object.assign(new THREE.Vector3(head.x, m.y, head.z), { light: MAST_LIGHT }));
       });
-      poles.castShadow = true; poles.name = 'Turnpike lighting masts'; arms.name = 'Turnpike mast arms'; heads.name = 'Turnpike luminaires';
+      poles.castShadow = true; poles.name = 'Highway lighting masts'; arms.name = 'Highway mast arms'; heads.name = 'Highway luminaires';
       for (const mesh of [poles, arms, heads]) { mesh.instanceMatrix.needsUpdate = true; mesh.computeBoundingSphere(); group.add(mesh); }
     }
     partial.structuresReady = true;

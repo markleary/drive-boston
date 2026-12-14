@@ -75,13 +75,24 @@ function graniteMap(random:Random){
   });
 }
 
+// Dedicated highway finish so streets in the same tile keep their own lighting.
+const highways=new WeakMap<THREE.Material,THREE.Material>();
+export function highwayMaterial(material:THREE.Material){
+  let highway=highways.get(material);
+  if(!highway){
+    highway=material.clone();inheritRoadHeadlights(material,highway,true);
+    highways.set(material,highway);
+  }
+  return highway;
+}
+
 // The overlay lies a few centimetres above the survey deck. A bias toward the
 // camera keeps it, and the paint above it, from flickering with the deck at range.
 const overlays=new WeakMap<THREE.Material,THREE.Material>();
 export function deckOverlayMaterial(material:THREE.Material,units:number){
   let overlay=overlays.get(material);
   if(!overlay){
-    overlay=material.clone();inheritRoadHeadlights(material,overlay);
+    overlay=material.clone();inheritRoadHeadlights(material,overlay,true);
     overlay.polygonOffset=true;overlay.polygonOffsetFactor=-1;overlay.polygonOffsetUnits=units;
     overlays.set(material,overlay);
   }
@@ -98,7 +109,7 @@ export function createRoadMaterials(mobile:boolean,random:Random){
   function setRoadDetail(high:boolean){
     if(mobile||high===!!asphalt.roughnessMap)return;
     const detail=high?(roughness??=asphaltRoughness(random)):null;
-    for(const material of [asphalt,overlays.get(asphalt)])if(material instanceof THREE.MeshStandardMaterial){
+    for(const material of [asphalt,highways.get(asphalt),overlays.get(asphalt)])if(material instanceof THREE.MeshStandardMaterial){
       material.roughnessMap=detail;material.needsUpdate=true;
     }
     if(!high)roughness?.dispose();

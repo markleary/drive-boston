@@ -68,6 +68,48 @@ test('Exit 22 signs appear ahead on their own I-93 carriageway',async({page,requ
  expect(errors).toEqual([]);
 });
 
+test('Zakim towers and underdeck light up only at night, including a night arrival',async({page},testInfo)=>{
+ test.setTimeout(180000);
+ await page.setViewportSize({width:1280,height:720});
+ const errors:string[]=[];
+ page.on('pageerror',e=>errors.push(e.message));
+ page.on('console',m=>{if(m.type()==='error'||/Shader Error|THREE\.WebGLProgram/i.test(m.text()))errors.push(m.text());});
+ await page.goto('/');
+ await page.getByTestId('start-drive').click({timeout:90000});
+ const lighting=(mode:string)=>page.evaluate(mode=>(document.querySelector(`[data-light="${mode}"]`) as HTMLElement).click(),mode);
+ await lighting('night');
+ await page.keyboard.press('3');await page.keyboard.press('c');await page.keyboard.press('h');
+ // Face the bridge broadside at river level, just below the girders.
+ await page.evaluate(()=>(window as any).__backbay.flyTo(1050,13,-2168,-.846));
+ await page.mouse.move(640,360);await page.mouse.down();await page.mouse.move(640,296,{steps:8});await page.mouse.up();
+ await streamed(page);
+ await expect.poll(()=>page.evaluate(()=>!!(window as any).__backbay.scene.getObjectByName('Survey deck pavement and lanes')),{timeout:60000}).toBe(true);
+ for(const [i,mode] of ['night','day','golden','night'].entries()){
+  if(i)await lighting(mode);
+  await expect.poll(async()=>(await snapshot(page)).lighting).toBe(mode);
+  await page.evaluate(()=>new Promise<void>(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve()))));
+  const image=await page.screenshot({path:testInfo.outputPath(`zakim-${i}-${mode}.png`)});
+  // Check the rendered pixels in both cable fans and below the deck.
+  const counts=await page.evaluate(async encoded=>{
+   const bitmap=await createImageBitmap(new Blob([Uint8Array.from(atob(encoded),c=>c.charCodeAt(0))],{type:'image/png'}));
+   const ctx=new OffscreenCanvas(640,360).getContext('2d')!;
+   ctx.drawImage(bitmap,0,0,640,360);bitmap.close();
+   function violet(x:number,y:number,w:number,h:number){
+    const pixels=ctx.getImageData(x,y,w,h).data;let count=0;
+    for(let i=0;i<pixels.length;i+=4){
+     const [r,g,b]=[pixels[i],pixels[i+1],pixels[i+2]];
+     if(b>100&&b>g+60&&r>g+25&&b>r+20)count++;
+    }
+    return count;
+   }
+   return [violet(0,20,270,115),violet(370,20,270,115),violet(160,150,320,40)];
+  },image.toString('base64'));
+  if(mode==='night')expect(Math.min(...counts)).toBeGreaterThan(300);
+  else expect(Math.max(...counts)).toBeLessThan(50);
+ }
+ expect(errors).toEqual([]);
+});
+
 test('the Zakim viaduct draws from the north before its distant owner finishes building',async({page},testInfo)=>{
  await page.goto('/');
  await page.getByTestId('start-drive').click({timeout:90000});
