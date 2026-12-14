@@ -40,6 +40,17 @@ const REVERSE_ALARM:TruckEffect='moving-truck-reverse';
 const TRUCK_EFFECTS:TruckEffect[]=['moving-truck-horn','moving-truck-storrow-crash','moving-truck-boo',REVERSE_ALARM];
 const SOUNDS:SoundName[] = [...CAR_SOUNDS, ...COMMON_SOUNDS,...TRUCK_EFFECTS,...EV_SOUNDS,...TURBO_SOUNDS];
 const ONE_SHOTS = new Set<SoundName>([...TRUCK_EFFECTS.filter(name=>name!==REVERSE_ALARM),...CAR_IDS.flatMap(id=>carLayers(id).filter(layer=>layer==='upshift'||layer==='downshift').map(layer=>carSound(id,layer))),'horn', 'crash-light', 'crash-car', 'crash-heavy', 'pedestrian-thump']);
+function carBank(id:PlayerCarId): SoundName[] {
+  if(isElectricCar(id))return [...EV_SOUNDS];
+  if(!isPerformanceCar(id))return [];
+  return [...carLayers(id).map(layer=>carSound(id,layer)),...turboSound(id),...(id==='moving-truck'?TRUCK_EFFECTS:[])];
+}
+/** The horn and all layers needed to play the selected engine without gaps. */
+function primarySounds(id:PlayerCarId): SoundName[] {
+  if(isElectricCar(id))return ['horn',...EV_SOUNDS];
+  if(!isPerformanceCar(id))return ['horn','engine-idle','engine-drive'];
+  return [id==='moving-truck'?'moving-truck-horn':'horn',carSound(id,'idle'),carSound(id,'drive'),carSound(id,'high')];
+}
 /** Velocity change (m/s in one physics step) below which a knock is a bump rather than a crash. */
 const LIGHT_IMPACT = 3.5;
 const clamp = (value: number, low = 0, high = 1) => Math.max(low, Math.min(high, value));
@@ -60,9 +71,11 @@ export class DriveAudio {
   private carId:PlayerCarId=DEFAULT_CAR;
   private vehicleSounds = SOUNDS;
   private fountainWanted = false;
-  private loadingFountain = false;
   private get wantedSounds(): SoundName[] { return this.fountainWanted ? [FOUNTAIN, ...this.vehicleSounds] : this.vehicleSounds; }
-  private loadingMobileSounds = false;
+  private decoder?: OfflineAudioContext;
+  private pending = new Map<SoundName, { controller:AbortController; task:Promise<void> }>();
+  private mobileDecode = Promise.resolve();
+  private started = false;
   private previousDriveGear=0;
   private lastShift=-Infinity;
   private shiftCount=0;
@@ -78,14 +91,18 @@ export class DriveAudio {
     if(this.context)for(const name of ['engine-idle','engine-drive',...CAR_SOUNDS,...EV_SOUNDS] as SoundName[])this.loops.get(name)?.gain.gain.setTargetAtTime(0,this.context.currentTime,.025);
     this.electric?.gain.gain.setTargetAtTime(0,this.context!.currentTime,.025);
     if (this.mobile) {
-      this.vehicleSounds = [...COMMON_SOUNDS.slice(0, 3), ...CAR_SOUNDS.filter(name => name.startsWith(id + '-')), ...COMMON_SOUNDS.slice(3),...(id==='moving-truck'?TRUCK_EFFECTS:[]),...(isElectricCar(id)?EV_SOUNDS:[]),...turboSound(id)];
+      this.vehicleSounds = [...COMMON_SOUNDS, ...carBank(id)];
       for (const name of [...CAR_SOUNDS,...TRUCK_EFFECTS,...EV_SOUNDS,...TURBO_SOUNDS] as const) {
         if (this.wantedSounds.includes(name)) continue;
         this.releaseSound(name);
         this.failed.delete(name);
       }
-      if (this.context) void this.loadMobileSounds();
     }
+    // A background download that failed earlier gets another chance when
+    // this car becomes the one being driven.
+    for(const name of [...primarySounds(id),...carBank(id)])this.failed.delete(name);
+    if(this.started)this.loadBank();
+    else if(this.decoder)void this.warmup();
   }
   private mode: TravelMode = 'drive';
   private disposed = false;
@@ -131,7 +148,7 @@ export class DriveAudio {
       enabled: this.enabled, paused: this.paused || document.hidden,
       loadedCount: this.buffers.size, expectedCount: this.wantedSounds.length,
       decodedBytes:[...this.buffers.values()].reduce((bytes,b)=>bytes+b.length*b.numberOfChannels*4,0),
-      loading: !this.disposed && Boolean(this.context) && this.buffers.size + this.failed.size < this.wantedSounds.length,
+      loading: !this.disposed && (this.pending.size>0 || this.started && this.buffers.size + this.failed.size < this.wantedSounds.length),
       failed: [...this.failed], activeLoops: this.loops.size,
       activeOneShots: this.oneShots.size, fallback: Boolean(this.mode === 'drive' ? isElectricCar(this.carId)?!this.carEngineReady&&this.electric:this.fallback : this.mode==='helicopter'?this.rotorFallback:false),
       masterGain: this.master?.gain.value ?? 0, rpm: Math.round(this.rpm), gear: this.gear + 1,
@@ -145,6 +162,22 @@ export class DriveAudio {
       engineProfile:this.mode!=='drive'?'off':this.carEngineReady?this.carId:isElectricCar(this.carId)?'electric-fallback':this.loops.has('engine-idle')||this.loops.has('engine-drive')?'generic':this.fallback?'synthesized':'loading',
       engineGain: (this.loops.get('engine-idle')?.gain.gain.value ?? 0) + (this.loops.get('engine-drive')?.gain.gain.value ?? 0)+CAR_ENGINE_SOUNDS.reduce((sum,name)=>sum+(this.loops.get(name)?.gain.gain.value??0),0)+(this.fallback?.gain.gain.value??0)+(this.loops.get(EV_DRIVE)?.gain.gain.value??0)+(isElectricCar(this.carId)&&this.mode==='drive'?(this.electric?.gain.gain.value??0):0),
     };
+  }
+
+  /** Prepare just the chosen engine and horn alongside world loading. No
+   * playback context, sources or output until the Start gesture. Slow clips
+   * can finish after the deadline without a duplicate request at Start. */
+  async warmup() {
+    if (this.disposed || this.muted || this.started) return;
+    try { this.decoder ??= new OfflineAudioContext(2,1,44100); }
+    catch { return; } // Fall back to decoding in the playback context.
+    let timer:ReturnType<typeof setTimeout>|undefined;
+    try {
+      await Promise.race([
+        Promise.allSettled(primarySounds(this.carId).map(name=>this.requestSound(name))),
+        new Promise<void>(resolve=>{timer=setTimeout(resolve,5000);}),
+      ]);
+    } finally { clearTimeout(timer); }
   }
 
   /** Called from the Start button's user gesture; repeated calls are safe. */
@@ -162,11 +195,14 @@ export class DriveAudio {
       this.master.connect(highpass); highpass.connect(compressor); compressor.connect(context.destination);
       document.addEventListener('visibilitychange', this.visibilityChanged);
       window.addEventListener('pagehide', this.hidePage);
+      window.addEventListener('online', this.retryFailed);
       window.addEventListener('pointerdown', this.resume, { capture: true });
       window.addEventListener('keydown', this.resume, { capture: true });
       const oscillator=context.createOscillator(),gain=context.createGain();oscillator.type='sine';oscillator.frequency.value=160;gain.gain.value=0;oscillator.connect(gain);gain.connect(this.master);oscillator.start();this.electric={oscillator,gain};
-      if (this.mobile) void this.loadMobileSounds();
-      else void Promise.all(SOUNDS.map(name => this.loadSound(name))).then(() => this.ensureFallbacks());
+      this.started=true;
+      for(const [name,buffer] of this.buffers)this.startLoop(name,buffer);
+      this.paused=false;this.syncMaster();
+      this.loadBank();
     }
     // Resume directly in the user gesture, even before the next simulation tick.
     void this.context.resume().catch(() => {});
@@ -344,13 +380,7 @@ export class DriveAudio {
     if (!this.fountainWanted) {
       if (distance >= FOUNTAIN_RANGE) return;
       this.fountainWanted = true;
-      // Join the phone's serial decode queue. On desktop an earlier fetch can
-      // still be in flight if the player leaves and re-enters via the map.
-      if (this.mobile) void this.loadMobileSounds();
-      else if (!this.loadingFountain) {
-        this.loadingFountain = true;
-        void this.loadSound(FOUNTAIN).finally(() => { this.loadingFountain = false; });
-      }
+      this.loadBank();
     }
     const proximity = clamp(1 - distance / FOUNTAIN_RANGE);
     this.setLoop(FOUNTAIN, .82 * proximity ** 2, 1, 2200 + 8000 * proximity);
@@ -388,7 +418,7 @@ export class DriveAudio {
     this.hornShot=undefined;
     const buffer = this.buffers.get(this.carId==='moving-truck'?'moving-truck-horn':'horn')??this.buffers.get('horn');
     if (buffer) this.hornShot=this.playOneShot(buffer, 0.7, 1);
-    else if (this.failed.has('horn')) this.fallbackHorn();
+    else this.fallbackHorn(); // Give immediate feedback even if the download is still pending.
   }
 
   private playOneShot(buffer: AudioBuffer, volume: number, rate: number, softShift:false|'gt'|'exhaust'|'thump'=false,delay=0,offset=0) {
@@ -480,12 +510,15 @@ export class DriveAudio {
 
   dispose() {
     this.disposed = true;
+    for(const {controller} of this.pending.values())controller.abort();
+    this.decoder=undefined;
     this.stopOneShots();
     for (const name of this.buffers.keys()) this.releaseSound(name);
     for(const loop of [...this.retiringLoops]){loop.source.onended=null;loop.source.stop();this.disconnectLoop(loop);}
     this.electric?.oscillator.stop();this.fallback?.oscillator.stop(); this.rotorFallback?.oscillator.stop(); this.rotorFallback?.modulator.stop();
     document.removeEventListener('visibilitychange', this.visibilityChanged);
     window.removeEventListener('pagehide', this.hidePage);
+    window.removeEventListener('online', this.retryFailed);
     window.removeEventListener('pointerdown', this.resume, { capture: true });
     window.removeEventListener('keydown', this.resume, { capture: true });
     void this.context?.close().catch(() => {});
@@ -496,6 +529,11 @@ export class DriveAudio {
   };
   private visibilityChanged = () => { if (document.hidden) {this.stopOneShots();this.resetVehicleEffects();} this.syncMaster(); };
   private hidePage = () => { this.paused = true; this.stopOneShots(); this.resetVehicleEffects();this.syncMaster(); };
+  private retryFailed = () => {
+    if (!this.failed.size) return;
+    this.failed.clear();
+    this.loadBank();
+  };
 
   private syncMaster() {
     if (!this.context || !this.master) return;
@@ -505,45 +543,99 @@ export class DriveAudio {
     this.master.gain.setTargetAtTime(target, this.context.currentTime, target === 0 ? 0.025 : 0.09);
   }
 
-  /** Bound both the resident car bank and the number of simultaneous mobile decodes. */
-  private async loadMobileSounds() {
-    if (this.loadingMobileSounds) return;
-    this.loadingMobileSounds = true;
-    try {
-      while (!this.disposed) {
-        const next = this.wantedSounds.find(name => !this.buffers.has(name) && !this.failed.has(name));
-        if (!next) break;
-        await this.loadSound(next);
-        this.ensureFallbacks();
-      }
-    } finally {
-      this.loadingMobileSounds = false;
+  /** Cap background requests so their timeouts don't start while they are
+   * queued behind the rest of the fleet. A newly selected car can start its
+   * own horn and engine even if every background slot is busy. */
+  private loadBank() {
+    if (this.disposed || !this.started) return;
+    this.ensureFallbacks();
+    for(const name of primarySounds(this.carId)) {
+      if(this.pending.size>=8)break;
+      void this.requestSound(name);
+    }
+    const order:SoundName[]=['engine-idle','engine-drive',...carBank(this.carId),...COMMON_SOUNDS,...this.vehicleSounds];
+    if(this.fountainWanted)order.unshift(FOUNTAIN);
+    for(const name of order) {
+      if(this.pending.size>=(this.mobile?3:5))break;
+      void this.requestSound(name);
     }
   }
 
-  private async loadSound(name: SoundName) {
-    const wanted = () => !this.disposed && this.wantedSounds.includes(name);
-    try {
-      const revision=name===EV_REVERSE?'?v=ufo-pws-3':name==='mclaren-720s-drive'||name==='mclaren-720s-high'?'?v=gt-exhaust-4':name==='supra-mk4-drive'||name==='supra-mk4-high'?'?v=six-exhaust-3':name.startsWith('mclaren-720s-')||name.startsWith('supra-mk4-')?'?v=exhaust-2':'';
-      const extension=name===EV_REVERSE?'wav':'mp3';
-      const response = await fetch(`${import.meta.env.BASE_URL}audio/${name}.${extension}${revision}`, { signal: AbortSignal.timeout(15_000) });
-      if (!response.ok) throw new Error('Audio unavailable');
-      const encoded = await response.arrayBuffer();
-      if (!wanted()) return;
-      let buffer = await this.context!.decodeAudioData(encoded);
-      if (!wanted()) return;
-      // Reverse is already phase-aligned during mastering. A second arbitrary
-      // crossfade would bring back the periodic cancellation/volume wobble.
-      if (!ONE_SHOTS.has(name)&&name!==EV_REVERSE) buffer = this.seamlessBuffer(buffer);
-      // The provider's deliberately quiet motor source needs more gain before
-      // the restrained EV mix; retain the same RMS and peak ceiling.
-      this.normalize(buffer,name===EV_DRIVE?32:4);
-      // Start the warning at its first beep when reverse is selected, rather
-      // than continuously running a silent alarm at an arbitrary phase.
-      if (!ONE_SHOTS.has(name)&&name!==REVERSE_ALARM&&name!==EV_REVERSE) this.createLoop(name, buffer);
-      this.buffers.set(name, buffer);
-    } catch {
-      if (wanted()) this.failed.add(name);
+  private requestSound(name:SoundName) {
+    if(this.buffers.has(name)||this.failed.has(name))return;
+    const pending=this.pending.get(name);
+    if(pending)return pending.task;
+    const request={controller:new AbortController(),task:Promise.resolve()};
+    this.pending.set(name,request);
+    request.task=this.loadSound(name,request).finally(()=>{
+      this.pending.delete(name);
+      this.loadBank();
+    });
+    return request.task;
+  }
+
+  private wanted(name:SoundName) {
+    return !this.disposed&&this.wantedSounds.includes(name);
+  }
+
+  private async loadSound(name:SoundName,request:{controller:AbortController}) {
+    const revision=name===EV_REVERSE?'?v=ufo-pws-3':name==='mclaren-720s-drive'||name==='mclaren-720s-high'?'?v=gt-exhaust-4':name==='supra-mk4-drive'||name==='supra-mk4-high'?'?v=six-exhaust-3':name.startsWith('mclaren-720s-')||name.startsWith('supra-mk4-')?'?v=exhaust-2':'';
+    const extension=name===EV_REVERSE?'wav':'mp3';
+    const url=`${import.meta.env?.BASE_URL??'./'}audio/${name}.${extension}${revision}`;
+    for(let attempt=0;attempt<2&&this.wanted(name);attempt++){
+      if(attempt)request.controller=new AbortController();
+      const timer=setTimeout(()=>request.controller.abort(),30_000);
+      try {
+        const response=await fetch(url,{signal:request.controller.signal,cache:attempt?'reload':'default'});
+        if(!response.ok){
+          if(response.status!==408&&response.status!==429&&response.status<500)break;
+          continue;
+        }
+        const encoded=await response.arrayBuffer();
+        clearTimeout(timer);
+        if(!this.wanted(name))return;
+        // Fetch in parallel on phones, but keep at most one decode in flight.
+        if(this.mobile){
+          const job=this.mobileDecode.then(()=>this.decodeSound(name,encoded));
+          this.mobileDecode=job.catch(()=>{});
+          await job;
+        }else await this.decodeSound(name,encoded);
+        return;
+      }catch{
+        // Retry a timeout, network loss or corrupt cached response once.
+        if(!this.wanted(name))return;
+      }finally{clearTimeout(timer);}
+    }
+    if(this.wanted(name))this.failed.add(name);
+  }
+
+  private async decodeSound(name:SoundName,encoded:ArrayBuffer) {
+    if(!this.wanted(name))return;
+    // Give the selected loops the same sample rate across mobile swaps.
+    const decoder=this.decoder&&(!this.context||primarySounds(this.carId).includes(name))?this.decoder:this.context!;
+    let buffer=await decoder.decodeAudioData(encoded);
+    if(!this.wanted(name))return;
+    // Reverse is already phase-aligned during mastering. A second arbitrary
+    // crossfade would bring back the periodic cancellation/volume wobble.
+    if(!ONE_SHOTS.has(name)&&name!==EV_REVERSE)buffer=this.seamlessBuffer(buffer,decoder);
+    this.normalize(buffer,name===EV_DRIVE?32:4);
+    if(this.started)this.startLoop(name,buffer);
+    this.buffers.set(name,buffer);
+  }
+
+  private startLoop(name:SoundName,buffer:AudioBuffer) {
+    // The two reverse warnings must start at their first sample on demand.
+    if(!ONE_SHOTS.has(name)&&name!==REVERSE_ALARM&&name!==EV_REVERSE)this.createLoop(name,buffer);
+    // A reconnect or car re-selection can restore a previously missing clip.
+    // Fade out its synth before dropping the last reference to it.
+    const now=this.context!.currentTime;
+    if(this.fallback&&(name==='engine-idle'||name==='engine-drive')){
+      this.fallback.gain.gain.setTargetAtTime(0,now,.025);
+      this.fallback.oscillator.stop(now+.15);this.fallback=undefined;
+    }
+    if(this.rotorFallback&&name==='helicopter-rotor'){
+      this.rotorFallback.gain.gain.setTargetAtTime(0,now,.025);
+      this.rotorFallback.oscillator.stop(now+.15);this.rotorFallback.modulator.stop(now+.15);this.rotorFallback=undefined;
     }
   }
 
@@ -555,6 +647,7 @@ export class DriveAudio {
   }
 
   private releaseSound(name: SoundName) {
+    this.pending.get(name)?.controller.abort();
     if(name===EV_REVERSE)this.stopElectricReverse();else this.stopLoop(name);
     this.buffers.delete(name);
   }
@@ -667,10 +760,10 @@ export class DriveAudio {
   }
 
   /** Crossfade the final 60 ms into the beginning to soften codec/loop seams. */
-  private seamlessBuffer(input: AudioBuffer) {
+  private seamlessBuffer(input: AudioBuffer, decoder:BaseAudioContext) {
     const overlap = Math.min(Math.floor(input.sampleRate * 0.06), Math.floor(input.length / 4));
     const length = input.length - overlap;
-    const output = this.context!.createBuffer(input.numberOfChannels, length, input.sampleRate);
+    const output = decoder.createBuffer(input.numberOfChannels, length, input.sampleRate);
     for (let channel = 0; channel < input.numberOfChannels; channel++) {
       const source = input.getChannelData(channel), target = output.getChannelData(channel);
       target.set(source.subarray(overlap, length));

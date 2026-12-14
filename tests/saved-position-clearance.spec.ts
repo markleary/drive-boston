@@ -8,7 +8,7 @@ for(const mobile of [false,true])test.describe(mobile?'mobile saved clearance':'
   test.use({viewport:mobile?{width:393,height:852}:{width:1280,height:800},hasTouch:mobile,isMobile:mobile});
   test('a saved chassis intersecting an exact source wall returns to the normal spawn',async({page},testInfo)=>{
     const errors:string[]=[],tiles:string[]=[];page.on('pageerror',error=>errors.push(error.message));
-    page.on('response',response=>{if(response.ok()&&response.url().includes('/data/tiles/'))tiles.push(response.url());});
+    page.on('response',response=>{const {pathname}=new URL(response.url());if(response.ok()&&pathname.includes('/data/tiles/'))tiles.push(pathname);});
     await page.addInitScript(position=>localStorage.setItem('backbay-drive-v1',JSON.stringify(position)),blocked);
     await page.goto('/');await page.getByTestId('start-drive').click({timeout:90000});await expect(page.locator('#welcome')).toBeHidden();
     const result=await page.evaluate(()=>{
@@ -18,7 +18,7 @@ for(const mobile of [false,true])test.describe(mobile?'mobile saved clearance':'
     expect(result.mobile).toBe(mobile);
     expect(Math.hypot(result.state.x-result.spawn.x,result.state.z-result.spawn.z)).toBeLessThan(1);
     // Mobile may already have evicted this distant tile after falling back.
-    expect(tiles.some(url=>url.endsWith('/t_-1_-2.bin'))).toBe(true);
+    expect(tiles.some(path=>path.endsWith('/t_-1_-2.bin'))).toBe(true);
     expect(Math.hypot(result.state.x-blocked.x,result.state.z-blocked.z)).toBeGreaterThan(1000);
     expect(errors).toEqual([]);
     if(mobile)await page.screenshot({path:testInfo.outputPath('blocked-save-safe-spawn.png')});
@@ -38,10 +38,12 @@ test.describe('mobile open passage',()=>{
   });
   test('an unavailable saved neighborhood cannot be mistaken for clear geometry',async({page})=>{
     const saved={x:50,z:1755,yaw:-2.403};
-    await page.route('**/data/tiles/t_0_1.bin',route=>route.abort());
+    let blockedTile=false;
+    await page.route(url=>url.pathname.endsWith('/data/tiles/t_0_1.bin'),route=>{blockedTile=true;return route.abort();});
     await page.addInitScript(position=>localStorage.setItem('backbay-drive-v1',JSON.stringify(position)),saved);
     await page.goto('/');await page.getByTestId('start-drive').click({timeout:90000});await expect(page.locator('#welcome')).toBeHidden();
     const result=await page.evaluate(()=>{const game=(window as any).__backbay;return{state:game.snapshot().state,spawn:game.city.spawn};});
+    expect(blockedTile).toBe(true);
     expect(Math.hypot(result.state.x-result.spawn.x,result.state.z-result.spawn.z)).toBeLessThan(1);
   });
 });

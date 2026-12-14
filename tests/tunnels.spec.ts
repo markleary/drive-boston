@@ -5,6 +5,21 @@ import {roadProjection} from '../src/simulation/road-surfaces';
 import {carSteeringLimit} from '../src/physics/vehicle';
 
 const snapshot=(page:Page)=>page.evaluate(()=>(window as any).__backbay.snapshot());
+// Leave the downloaded bytes intact for integrity checks and the asset cache.
+// Only the parsed city and (when requested) its highway sidecars lose traffic.
+async function disableTraffic(page:Page,scope:'city'|'city-and-highways'){
+  await page.addInitScript(scope=>{
+    JSON.parse=new Proxy(JSON.parse,{
+      apply(parse,receiver,args){
+        const data=Reflect.apply(parse,receiver,args);
+        if(Array.isArray(data?.roads)&&Array.isArray(data.landmarks)&&(data.spawn||scope==='city-and-highways')){
+          for(const road of data.roads)road.traffic=false;
+        }
+        return data;
+      },
+    });
+  },scope);
+}
 async function installTunnelDriver(page:Page,saved:{x:number;z:number;yaw:number;roadId?:string}){
   await page.addInitScript(s=>{
     localStorage.setItem('backbay-drive-v1',JSON.stringify(s));(window as any).__tunnelSteer=0;
@@ -48,10 +63,7 @@ test('Central Artery desktop interiors, surface ramp, Zakim connection and south
   // Follow the fixed roadway without an NPC collision tipping the test car
   // onto another vehicle. Population remains enabled in the highway and
   // streaming browser cases; this case measures geometry and portal clearance.
-  await page.route(/\/data\/(?:city|central-artery|boston-highways)\.json(?:\?.*)?$/,async route=>{
-    const response=await route.fetch(),data=await response.json();for(const road of data.roads)road.traffic=false;
-    await route.fulfill({response,json:data});
-  });
+  await disableTraffic(page,'city-and-highways');
   const data=await(await request.get('/data/central-artery.json')).json(),roads=data.roads as Road[];
   // The tunnel layer also draws the Turnpike's and Storrow Drive's walled cuts and tunnels (boston-highways.json).
   const highway=((await(await request.get('/data/boston-highways.json')).json()).roads as Road[]).length;
@@ -99,10 +111,7 @@ test('all surface portals and the Lincoln / Essex through intersection',async({p
   // Audit fixed roadway geometry without a moving traffic collision steering
   // the test driver off its prescribed centerline. The other browser tests
   // retain the normal population.
-  await page.route('**/data/city.json',async route=>{
-    const response=await route.fetch(),city=await response.json();for(const road of city.roads)road.traffic=false;
-    await route.fulfill({response,json:city});
-  });
+  await disableTraffic(page,'city');
   const data=await(await request.get('/data/central-artery.json')).json(),roads=data.roads as Road[];
   const lincoln:Road={id:'lincoln-through-regression',name:'Lincoln Street',width:7,oneway:1,points:[[1387.184,-274.217],[1384.843,-259.449],[1383.208,-252.193],[1377.154,-227.254]]};
   const start=tunnelPointAt(lincoln,0);

@@ -19,7 +19,11 @@ npm ci
 npm run dev
 ```
 
-Open the local URL printed by Vite, then select **Start driving**. No API keys, accounts, or runtime map services are needed. All geographic assets ship with the application. The data package totals approximately 149 MB before transfer compression. The game streams nearby 1 km building tiles (about 370 KB each on average, 266 in all). Shared map data includes the 10 MB city index, 16 MB terrain grid, 5 MB far-building hulls and 0.3 MB railway track. Subsequent visits can reuse the browser cache.
+Open the local URL printed by Vite, then select **Start driving**. No API keys, accounts, or runtime map services are needed. All geographic assets ship with the application. The game streams nearby 1 km building tiles (about 370 KB each on average, 266 in all).
+
+The welcome screen is part of the page and paints while the game downloads. The first 70% of startup tracks bytes read from shared city files, including data available locally. The MB counter measures file contents after HTTP decompression. The remaining progress marks city construction, neighborhood streaming, lighting and the first frame. A stalled city download retries once and offers **Try again** if it still fails.
+
+Production builds pack the terrain heights losslessly, reducing the download from 15.6 MB to 7.5 MB. On HTTPS and localhost, the game uses Cache Storage to reuse individual city files, the traffic fleet and visited map tiles across releases. Each file has a SHA-256 fingerprint. Changed or corrupt files download again, and old versions are removed after startup. The game still works over the network when storage is unavailable. The Vite development server reads the original data directly.
 
 ```sh
 npm run build
@@ -190,6 +194,8 @@ The real model geometry is retained, quantized to 1 cm (2 to 5 cm for the three 
 Reviewing unable12’s Slop San Francisco informed the shared-terrain and draped-road architecture used for the Mission Hill expansion. The implementation and procedural art here are original; its source code was not copied.
 
 ## Sound assets
+
+With sound enabled, the selected car’s engine and horn decode during startup. Playback starts with the player’s first Start gesture. Changing cars prioritizes the new engine before background clips. Failed downloads can recover on retry or when the network reconnects.
 
 The game ships 49 clips (48 MP3s and one WAV), totaling 225.5 nominal seconds and 3.85 MB. ElevenLabs generated 45 effects, and four are locally mastered variations of the GT engine. The browser plays them from the game files. [Audio notes and provenance](public/audio/README.md)
 

@@ -14,8 +14,11 @@ import type { Upload } from './paced-upload.ts';
  * The pavement lies 2 cm over the ground, under every street surface (a service road across the apron stays
  * asphalt), with one polygon-offset unit so the order holds at any distance; the paint lies over it. Nothing here
  * collides but the aircraft and the bridges: the ground under the pavement is the terrain's own collider. */
-export async function loadAirfieldData(url: string): Promise<AirfieldData | undefined> {
-  try { const response = await fetch(url); if (!response.ok) return undefined; const data = JSON.parse(await response.text()); return isAirfieldData(data) ? data : undefined; } catch { return undefined; }
+export async function loadAirfieldData(read:(name:string)=>Promise<ArrayBuffer>): Promise<AirfieldData | undefined> {
+  try{
+    const data=JSON.parse(new TextDecoder().decode(await read('airfield.json')));
+    return isAirfieldData(data)?data:undefined;
+  }catch{return undefined;}
 }
 
 const PAVEMENT_OFFSET = .02, PAINT_OFFSET = .034, SLICE_MS = 2.5;

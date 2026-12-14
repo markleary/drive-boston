@@ -7,7 +7,7 @@ test.describe('mobile startup memory limits',()=>{
   test.use({viewport:{width:393,height:852},hasTouch:true,isMobile:true,deviceScaleFactor:3});
   test('saved airport arrival loads road owners without building the default neighborhood',async({page},testInfo)=>{
     const requested:string[]=[],errors:string[]=[];
-    page.on('request',request=>{if(request.url().includes('/data/tiles/'))requested.push(request.url());});
+    page.on('request',request=>{const {pathname}=new URL(request.url());if(pathname.includes('/data/tiles/'))requested.push(pathname);});
     page.on('pageerror',error=>errors.push(error.message));
     const saved={x:5476.109,z:283.192,yaw:0};
     await page.addInitScript(position=>localStorage.setItem('backbay-drive-v1',JSON.stringify(position)),saved);
@@ -16,7 +16,8 @@ test.describe('mobile startup memory limits',()=>{
     expect(initial.paused).toBe(true);
     expect(Math.hypot(initial.state.x-saved.x,initial.state.z-saved.z)).toBeLessThan(.1);
     expect(initial.tiles.keys).toEqual(expect.arrayContaining(['5_0','6_-1','4_-1']));
-    expect(requested.some(url=>/t_-1_(0|-1)\.bin$/.test(url))).toBe(false);
+    expect(requested.some(path=>path.endsWith('/t_5_0.bin'))).toBe(true);
+    expect(requested.some(path=>/t_-1_(0|-1)\.bin$/.test(path))).toBe(false);
     // The two road owners must also survive normal streaming although their
     // bounds lie beyond the mobile load radius at this junction.
     await page.getByTestId('start-drive').tap();await expect(page.locator('#welcome')).toBeHidden();
