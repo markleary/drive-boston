@@ -6,20 +6,13 @@ import type {DeckParapet} from '../simulation/survey-deck-parapets.ts';
 import {deckEdge,sampleRoadElevation} from '../simulation/road-surfaces.ts';
 import {PartBatches,TriangleWriter,box} from './geometry-writer.ts';
 import {drain} from './pacing.ts';
-import {inheritRoadHeadlights} from './road-headlights.ts';
+import {deckOverlayMaterial} from './road-materials.ts';
 
 const LINE=.15,DASH=3,GAP=9,MIN_LANE_WIDTH=3.4,PROFILE=5;
 // A sourced road deck paves the survey where it runs from 1.5 cm under it (its
 // asphalt, drawn 1.8 to 2.5 cm over the deck, still shows) to 1.5 m over it. A
 // deck deeper under the survey is hidden by it and leaves it paved and painted.
 const UNDER=.015,OVER=1.5;
-// The overlay lies a few centimetres above the survey deck; a bias toward the
-// camera keeps it, and the paint above it, from flickering with the deck at range.
-const decked=new WeakMap<THREE.Material,THREE.Material>();
-const biased=(material:THREE.Material,units:number)=>{
-  let out=decked.get(material);if(!out){out=material.clone();inheritRoadHeadlights(material,out);out.polygonOffset=true;out.polygonOffsetFactor=-1;out.polygonOffsetUnits=units;decked.set(material,out);}
-  return out;
-};
 
 type P3=[number,number,number];
 /** A render-only omission splits paint at a cross-section with no safe alignment. */
@@ -154,7 +147,7 @@ export function addSurveyDeckSurface(target:THREE.Object3D,city:CityData,data:Ti
  * pavement pieces, so a paced tile build spreads it across frames. */
 export function* addSurveyDeckSurfaceSteps(target:THREE.Object3D,city:CityData,data:TileBuildingGeometry,materials:{asphalt:THREE.Material;paint:THREE.Material},traced:TracedDeck):Generator<void,THREE.Group>{
   const {carriageways,surface}=traced,batches=new PartBatches(400);
-  const asphalt=biased(materials.asphalt,-2),paint=biased(materials.paint,-4);
+  const asphalt=deckOverlayMaterial(materials.asphalt,-2),paint=deckOverlayMaterial(materials.paint,-4);
   let lines=0,faces=0;
   const pieces=yield* surveyDeckPavementSteps(city,data,carriageways.map(c=>c.stations));
   for(const piece of pieces){

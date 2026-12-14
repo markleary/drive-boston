@@ -27,9 +27,9 @@ export async function prepareNPCVehicles(data:ArrayBuffer){
 function vehicleMaterials(){
   const standard=(color:number,roughness=.5,metalness=0)=>new THREE.MeshStandardMaterial({color,roughness,metalness,side:THREE.DoubleSide});
   return {
-    paint:new THREE.MeshPhysicalMaterial({color:0xffffff,metalness:.28,roughness:.26,clearcoat:.75,clearcoatRoughness:.19,side:THREE.DoubleSide}),
-    black:standard(0x151b1e,.48,.24),rubber:standard(0x171a1b,.94),chrome:standard(0xb8bec0,.21,.9),rim:standard(0x9fa7af,.28,.78),darkRim:standard(0x3e454c,.38,.62),
-    glass:new THREE.MeshPhysicalMaterial({color:0x142b35,metalness:.36,roughness:.11,clearcoat:1,clearcoatRoughness:.09,side:THREE.DoubleSide}),
+    paint:new THREE.MeshPhysicalMaterial({color:0xffffff,metalness:.24,roughness:.27,clearcoat:1,clearcoatRoughness:.13,side:THREE.DoubleSide}),
+    black:standard(0x151b1e,.48,.24),rubber:standard(0x171a1b,.94),chrome:standard(0xcbd2d5,.19,.77),rim:standard(0x9fa7af,.28,.78),darkRim:standard(0x3e454c,.38,.62),
+    glass:new THREE.MeshPhysicalMaterial({color:0x213240,metalness:.24,roughness:.13,clearcoat:1,clearcoatRoughness:.09,side:THREE.DoubleSide}),
     lamp:new THREE.MeshStandardMaterial({color:0xdde5df,emissive:0xffedce,emissiveIntensity:.45,roughness:.2,side:THREE.DoubleSide}),
     red:new THREE.MeshStandardMaterial({color:0x8e1d16,emissive:0xe5281d,emissiveIntensity:.35,roughness:.27,metalness:.15,side:THREE.DoubleSide}),
     amber:standard(0xb0651d,.3),white:standard(0xe4e6dd),seam:standard(0x26323a,.65),box:standard(0xe5e5dc,.57,.12),registration:new THREE.MeshStandardMaterial({color:0xffffff,roughness:.49,metalness:.04}),
@@ -47,7 +47,7 @@ export function createNPCVehicleBatches(parent:THREE.Group,capacity:number,mobil
     const geometries=NPC_VEHICLES.flatMap(spec=>{const parts=templates!.get(`${spec.type}-${detail}`)!;return[parts.body,...parts.wheels.map(w=>w.surfaces)].flatMap((part,i)=>{const g=part.get(surface);return g?[{key:`${spec.type}:${i}`,g}]:[];});});
     if(!geometries.length)continue;
     const vertices=surface==='registration'?capacity*Math.max(...geometries.map(p=>p.g.attributes.position.count)):geometries.reduce((n,p)=>n+p.g.attributes.position.count,0),indices=surface==='registration'?capacity*Math.max(...geometries.map(p=>p.g.index?.count??0)):geometries.reduce((n,p)=>n+(p.g.index?.count??0),0);
-    const mesh=new THREE.BatchedMesh(capacity*(surface==='registration'?1:5),vertices,indices,materials[surface]);mesh.name=`NPC ${detail} ${surface}`;mesh.castShadow=true;mesh.receiveShadow=false;
+    const mesh=new THREE.BatchedMesh(capacity*(surface==='registration'?1:5),vertices,indices,materials[surface]);mesh.name=`NPC ${detail} ${surface}`;mesh.castShadow=true;mesh.receiveShadow=detail==='near';
     // The fleet spreads over the neighborhood, so a batch's bounds would cover the view anyway: it is not culled whole
     // (no bounds to recompute over every instance each frame), and each pass still culls its cars one by one, unsorted.
     mesh.frustumCulled=false;mesh.sortObjects=false;

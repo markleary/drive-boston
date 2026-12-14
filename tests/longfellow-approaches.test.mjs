@@ -5,10 +5,11 @@ import RAPIER from '@dimforge/rapier3d-compat';
 import {resolveCity} from '../src/simulation/city-tiles.ts';
 import {DrivingPhysics,carSteeringLimit} from '../src/physics/vehicle.ts';
 import {addCharlesBridgeDetails} from '../src/render/charles-bridges.ts';
+import {addRoadStructures} from '../src/render/bridges.ts';
 import {addLowClearanceDetails} from '../src/render/low-clearance.ts';
 import {parkSurface,WATER_SURFACE_OFFSET} from '../src/render/area-surfaces.ts';
 import {drapedRibbon} from '../src/render/terrain-ground.ts';
-import {roadDeckGeometry} from '../src/simulation/road-surfaces.ts';
+import {roadDeckGeometry,roadProjection,sampleRoadElevation} from '../src/simulation/road-surfaces.ts';
 import {inLongfellowCorridor,longfellowPoint,longfellowProfile,LONGFELLOW_LENGTH,LONGFELLOW_YAW} from '../src/simulation/longfellow.ts';
 import {read,readJson,windowCity} from './helpers/metro-city.mjs';
 const metro=await resolveCity(readJson('city.json'),read),city=windowCity(metro,{minX:-750,maxX:300,minZ:-1550,maxZ:-1050});
@@ -45,6 +46,95 @@ async function drive(ids){
 test('Cambridge-to-Boston Longfellow drive clears all decorative piers from the start of the ramp',()=>drive(['osm-1228698551-0','14614-0-0','water-link-14614-0-0','14614-0-1','13130-0-0','8580-0-0']));
 test('Boston-to-Cambridge Longfellow drive clears the full ramp and returns to Main Street',()=>drive(['9280-0-0','13131-0-0','14615-0-0','water-link-14615-0-0','14615-0-1','osm-1501638153-0','osm-1305820996-0']));
 test('Memorial Drive passes under the Longfellow decoration and across both deck-to-ground joins',()=>drive(['osm-8615862-0','osm-827504928-0','osm-822621173-0','osm-8614583-0']));
+
+test('all four Longfellow towers stand in the Charles and clear both carriageways',async t=>{
+ const surface=metro.water.flatMap(w=>w.surfaces??[]).find(s=>s.source==='water-14492-0-0');
+ const water=surface.level+WATER_SURFACE_OFFSET,height=longfellowProfile(city);
+ const scene=new THREE.Scene(),details=addCharlesBridgeDetails(scene,city),physics=await DrivingPhysics.create(city,{buildingColliders:false});
+ try{
+  const handles=new Set(details.collisions.map(c=>physics.addStaticMesh(c.vertices,c.indices).handle));
+  physics.world.step();scene.updateMatrixWorld();
+  const hits=(origin,direction,range)=>{
+   const visible=new THREE.Raycaster(origin,direction,0,range).intersectObject(details.group,true)[0];
+   const solid=physics.world.castRay(new RAPIER.Ray(origin,direction),range,true,undefined,undefined,undefined,undefined,c=>handles.has(c.handle));
+   return {visible:!!visible,solid:!!solid};
+  };
+  const stations=[5,6].map(i=>i*LONGFELLOW_LENGTH/11);
+  await t.test('pier ends support the outer tower shafts from below the waterline to the deck',()=>{
+   for(const d of stations)for(const side of [-1,1])for(const offset of [-1.5,0,1.5]){
+    // Stop outside the old 15 m half-width pier. A ray through the whole
+    // bridge would count that pier despite the 5 m unsupported overhang.
+    const [x,z]=longfellowPoint(d+offset,side*25),deck=height(d);
+    const inward=new THREE.Vector3(Math.cos(LONGFELLOW_YAW)*side,0,-Math.sin(LONGFELLOW_YAW)*side);
+    for(let y=water-.12;y<deck;y+=.25){
+     assert.deepEqual(hits(new THREE.Vector3(x,y,z),inward,25-17),{visible:true,solid:true},
+      `missing tower support at station ${d+offset}, side ${side}, y=${y}`);
+    }
+   }
+  });
+  await t.test('tower masonry leaves the full paved width open past each corner',()=>{
+   const roads=city.roads.filter(r=>r.name==='Longfellow Bridge');
+   for(const d of stations)for(const side of [-1,1])for(let offset=-4;offset<=4;offset+=.5){
+    // The north carriageway bends toward the sixth pier. Use its actual
+    // centreline and outward normal instead of assuming a symmetric deck.
+    const [x,z]=longfellowPoint(d+offset,side*17);
+    const {road,hit}=roads.map(road=>({road,hit:roadProjection(road,x,z)})).sort((a,b)=>a.hit.distance-b.hit.distance)[0];
+    const outward=new THREE.Vector3(x-hit.x,0,z-hit.z).normalize(),deck=sampleRoadElevation(city,road,hit.x,hit.z);
+    for(const rise of [.25,1,2,3]){
+     assert.deepEqual(hits(new THREE.Vector3(hit.x,deck+rise,hit.z),outward,road.width/2),{visible:false,solid:false},
+      `tower intrudes on ${road.id} at station ${d+offset}, ${rise} m above pavement`);
+    }
+   }
+  });
+ }finally{physics.dispose();scene.traverse(o=>o.geometry?.dispose());}
+});
+
+test('the Cambridge-bound walk and fixtures stay outside the bend beyond the sixth pier',()=>{
+ const scene=new THREE.Scene(),details=addCharlesBridgeDetails(scene,city);
+ const roads=city.roads.filter(r=>r.name==='Longfellow Bridge'),ray=new THREE.Raycaster();
+ const down=new THREE.Vector3(0,-1,0);
+ for(let d=259;d<339;d++){
+  const [x,z]=longfellowPoint(d,-18);
+  const {road,hit}=roads.map(road=>({road,hit:roadProjection(road,x,z)})).sort((a,b)=>a.hit.distance-b.hit.distance)[0];
+  const point=new THREE.Vector3(hit.x,sampleRoadElevation(city,road,hit.x,hit.z)+5,hit.z);
+  point.addScaledVector(new THREE.Vector3(x-hit.x,0,z-hit.z).normalize(),road.width/2-.06);
+  ray.set(point,down);ray.far=5;
+  assert.equal(ray.intersectObject(details.group,true).length,0,`sidewalk covers the outer line at ${d}`);
+ }
+ // The road and the walk curve out beyond the normal deck width here.
+ // Looking straight down just outside the barrier must hit a slab before water.
+ addRoadStructures(scene,city,undefined,roads);scene.updateMatrixWorld();
+ for(let d=294;d<=305;d++){
+  for(const offset of [14.68,14.77,14.87,14.93]){
+   const [x,z]=longfellowPoint(d,-offset);
+   ray.set(new THREE.Vector3(x,6,z),down);ray.far=3.6;
+   assert.ok(ray.intersectObject(scene,true).length,`gap to river at station ${d}, offset ${offset}`);
+  }
+ }
+});
+
+test('Longfellow keeps the night wash and arch lights switchable in both render profiles',()=>{
+ for(const mobile of [false,true]){
+  const details=addCharlesBridgeDetails(new THREE.Scene(),city,mobile);
+  const lights=details.group.getObjectByName('Longfellow arch lights');
+  const granite=details.group.children.find(o=>o.material.map?.name==='Longfellow coursed granite');
+  assert.equal(granite.material.map.image.width,mobile?256:512);
+  assert.ok(details.group.children.length<=7,'bridge details are batched by material');
+  const triangles=details.group.children.reduce((n,o)=>n+o.geometry.attributes.position.count/3,0);
+  assert.ok(triangles<=(mobile?43000:60000),`bridge geometry budget exceeded at ${triangles}`);
+  assert.equal(details.lamps.length,38);
+  for(const night of [false,true,false]){
+   details.setLighting(night);
+   assert.equal(lights.visible,night);
+   assert.equal(granite.material.lightMapIntensity>0,night);
+  }
+  const pos=granite.geometry.attributes.position;
+  for(const attribute of ['uv','uv1']){
+   const uv=granite.geometry.attributes[attribute];
+   assert.equal(uv.count,pos.count);assert.ok(uv.array.every(Number.isFinite));
+  }
+ }
+});
 
 test('all three Boston river ribs cross the former gap and bear inside the portal masonry',async()=>{
  const scene=new THREE.Scene(),details=addCharlesBridgeDetails(scene,city),portal=addLowClearanceDetails(scene,city),physics=await DrivingPhysics.create(city,{buildingColliders:false});

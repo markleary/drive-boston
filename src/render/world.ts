@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { createMissionChurchMaterials, isMissionChurch, splitMissionChurchShell } from './mission-church';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { Sky } from 'three/addons/objects/Sky.js';
+import { createAtmosphere, LIGHTING } from './atmosphere';
 import type { Building, CityData, LightingMode, Point2 } from '../types';
 import type { DrivingPhysics } from '../physics/vehicle';
 import { closestRoad, pointInside } from '../simulation/roads';
@@ -12,7 +12,8 @@ import { createStreetSign } from './signs';
 import { planStreetSigns, POLE_HEIGHT, POLE_RADIUS } from '../simulation/street-signs';
 import { sampleElevation, terrainRange } from '../simulation/terrain';
 import { drapedRibbon, terrainTiles, foundationGeometry, backBayPaving, clipPortalSurface } from './terrain-ground';
-import { mergeSpatialGeometries, spatialInstances } from './spatial-batches';
+import { mergeSpatialGeometries } from './spatial-batches';
+import { streetLamps } from './street-lamps';
 import { createTrafficSignals, updateTrafficSignals } from './traffic-signals';
 import { createGrassMaterial } from './ground-cover';
 import { prepareNeighborhoodArchitecture } from './neighborhood-profiles';
@@ -62,21 +63,20 @@ export async function createWorld(renderer:THREE.WebGLRenderer,scene:THREE.Scene
   const roadHeadlights=createRoadHeadlights(TRAFFIC_CAPACITY*TRAFFIC_DENSITY.high);
   for(const material of [materials.asphalt,materials.paint,materials.yellow])roadHeadlights.apply(material);
   const height=(x:number,z:number)=>sampleElevation(city,x,z);
-  scene.background=null;scene.fog=new THREE.Fog('#aeb9bc',250,1050);
-  const hemi=new THREE.HemisphereLight(0xb8d9f1,0x625343,.6);scene.add(hemi);
-  const sun=new THREE.DirectionalLight(0xffdfad,3.8);sun.position.set(-270,255,330);sun.castShadow=true;
-  sun.shadow.mapSize.set(options.mobile?1024:4096,options.mobile?1024:4096);sun.shadow.camera.left=-105;sun.shadow.camera.right=105;sun.shadow.camera.top=105;sun.shadow.camera.bottom=-105;sun.shadow.camera.near=1;sun.shadow.camera.far=1100;sun.shadow.normalBias=.055;sun.shadow.bias=-.000045;
+  const fog=new THREE.Fog(LIGHTING.golden.horizon,250,1050);
+  scene.background=null;scene.fog=fog;
+  const hemi=new THREE.HemisphereLight();scene.add(hemi);
+  const sun=new THREE.DirectionalLight();sun.castShadow=true;
+  sun.shadow.mapSize.set(options.mobile?1024:4096,options.mobile?1024:4096);sun.shadow.camera.left=-105;sun.shadow.camera.right=105;sun.shadow.camera.top=105;sun.shadow.camera.bottom=-105;sun.shadow.camera.near=1;sun.shadow.camera.far=1100;sun.shadow.normalBias=.045;sun.shadow.bias=-.000025;
   scene.add(sun,sun.target);
-  const sky=new Sky();sky.scale.setScalar(1800);sky.userData.noAO=true;scene.add(sky);
-  // Keep the analytic sun's extreme radiance out of the bloom buffer: otherwise
-  // looking southwest washes out the street, even when buildings hide the sun.
-  sky.material.fragmentShader=sky.material.fragmentShader.replace('vec4( texColor, 1.0 )','vec4( min( texColor * 0.65, vec3( 1.2 ) ), 1.0 )');
-  const skyUniforms=sky.material.uniforms;skyUniforms.turbidity.value=3;skyUniforms.rayleigh.value=1.5;skyUniforms.mieCoefficient.value=.004;skyUniforms.mieDirectionalG.value=.82;
-  const environmentScene=new THREE.Scene(),environmentSky=sky.clone();environmentScene.add(environmentSky);
+  const atmosphere=createAtmosphere(!!options.mobile),{sky,uniforms:skyUniforms}=atmosphere;
+  scene.add(sky);
+  const environmentScene=new THREE.Scene();environmentScene.add(sky.clone());
   let pmrem=new THREE.PMREMGenerator(renderer);let skyEnvironment:THREE.WebGLRenderTarget|undefined,reflectionEnvironment:THREE.WebGLRenderTarget|undefined;
   const probeTarget=options.mobile?undefined:new THREE.WebGLCubeRenderTarget(256,{type:THREE.HalfFloatType,generateMipmaps:true,minFilter:THREE.LinearMipmapLinearFilter});
   const probe=probeTarget?new THREE.CubeCamera(.4,900,probeTarget):undefined;if(probe)scene.add(probe);
-  const probePosition=new THREE.Vector3(Infinity,Infinity,Infinity);let reflectionDirty=true,lastProbeTime=-100,probeFace=-1;
+  const probePosition=new THREE.Vector3(Infinity,Infinity,Infinity);let lastProbeTime=-100,probeFace=-1;
+  let refreshProbe:'immediate'|'gradual'|null='immediate';
   let highQuality=true;
   const groundMaterial=createGrassMaterial('#c6cbb2');groundMaterial.polygonOffset=true;groundMaterial.polygonOffsetFactor=1;groundMaterial.polygonOffsetUnits=4;
   // These survey layers are only centimeters apart. Explicit order plus a bias
@@ -114,7 +114,7 @@ export async function createWorld(renderer:THREE.WebGLRenderer,scene:THREE.Scene
     buildingChunks=whole.buildingChunks;lampPositions=whole.lampPositions;signalPlacements=whole.signals.placements;roadStructures=whole.roadStructures;updateSignals=whole.signals.update;
   }
 
-  const charlesBridges=addCharlesBridgeDetails(scene,city);buildingCollisions.push(...charlesBridges.collisions);
+  const charlesBridges=addCharlesBridgeDetails(scene,city,!!options.mobile);buildingCollisions.push(...charlesBridges.collisions);
   const lechmereViaduct=addLechmereViaduct(scene,city,!!options.mobile);buildingCollisions.push(...lechmereViaduct.collisions);const museum=addMuseumOfScience(scene,city);buildingCollisions.push(...museum.collisions);
   roadStructures.userData.longfellow=charlesBridges.group.userData;roadStructures.userData.lechmere=lechmereViaduct.group.userData;roadStructures.userData.museumOfScience=museum.group.userData;
   const lowClearances=addLowClearanceDetails(scene,city,options.mobile);buildingCollisions.push(...lowClearances.collisions);roadStructures.userData.lowClearances=lowClearances.group.userData;
@@ -296,11 +296,8 @@ export async function createWorld(renderer:THREE.WebGLRenderer,scene:THREE.Scene
       }
     }
   }
-  const dummy=new THREE.Object3D();
   scene.add(createStreetTrees(treePositions));
-  const poles=new THREE.InstancedMesh(new THREE.CylinderGeometry(.055,.1,5.7,6),iron,lampPositions.length);
-  const lamps=new THREE.InstancedMesh(new THREE.SphereGeometry(.27,8,6),lampMat,lampPositions.length);
-  lampPositions.forEach((p,i)=>{dummy.position.copy(p).add(new THREE.Vector3(0,2.85,0));dummy.rotation.set(0,0,0);dummy.scale.set(1,1,1);dummy.updateMatrix();poles.setMatrixAt(i,dummy.matrix);dummy.position.y=p.y+5.85;dummy.updateMatrix();lamps.setMatrixAt(i,dummy.matrix);});poles.castShadow=true;scene.add(...spatialInstances(poles),...spatialInstances(lamps));
+  if(lampPositions.length)scene.add(...streetLamps(lampPositions,iron,lampMat,options.mobile));
   const signHardware:THREE.BufferGeometry[]=[];
   for(const {position:[x,z],blades} of planStreetSigns(city.roads,(x,z)=>!occupied(x,z)&&!inRoad(x,z))){
     const y=height(x,z);signHardware.push(new THREE.CylinderGeometry(POLE_RADIUS,POLE_RADIUS,POLE_HEIGHT,6).translate(x,y+POLE_HEIGHT/2,z));
@@ -318,33 +315,33 @@ export async function createWorld(renderer:THREE.WebGLRenderer,scene:THREE.Scene
   // Lamp lights are hidden outside night mode: a light at intensity 0 adds
   // nothing but still costs a loop iteration in every lit fragment.
   const localLights:THREE.PointLight[]=[];for(let i=0;i<8;i++){const light=new THREE.PointLight(0xffcc89,0,STREET_LIGHT.distance,2);light.name='Night lamp light';light.visible=false;scene.add(light);localLights.push(light);}
+  // Bridge fixtures are permanent. Tile streaming rebuilds the other lamp
+  // list, so index the two together without copying it or adding more lights.
+  const lampAt=(index:number):Lamp=>index<lampPositions.length?lampPositions[index]:charlesBridges.lamps[index-lampPositions.length];
   const nearLamps=new Int32Array(localLights.length),nearDistances=new Float64Array(localLights.length);
   let mode:LightingMode='golden',underground=false;
-  const direction=new THREE.Vector3(-270,255,330);
+  const direction=new THREE.Vector3();
   function setLighting(next:LightingMode){
     mode=next;const night=mode==='night';materials.setLighting(mode);lampMat.emissiveIntensity=night?5:.1;tobinBridge.setLighting?.(night);conley.setLighting(night);airfield.setLighting(night);setLoganNight(night);
+    charlesBridges.setLighting(night);
     roadHeadlights.setNight(night);
     setFellsmereLighting(night);
-    sky.visible=!night;environmentSky.visible=!night;
-    scene.background=night?new THREE.Color('#07111e'):null;
-    environmentScene.background=night?new THREE.Color('#152638'):null;
-    (scene.fog as THREE.Fog).color.set(night?'#162536':mode==='golden'?'#b5b7b2':'#b6c9d5');
-    direction.set(...(mode==='golden'?[-270,255,330]:[-200,570,-240]) as [number,number,number]);
-    skyUniforms.sunPosition.value.copy(direction).normalize();
-    skyUniforms.rayleigh.value=mode==='golden'?1.45:2;
-    skyUniforms.turbidity.value=mode==='golden'?3:2;
-    skyUniforms.showSunDisc.value=false;
+    const preset=LIGHTING[mode];
+    fog.color.set(preset.horizon);
+    direction.fromArray(preset.direction);
+    atmosphere.setLighting(mode,direction);
+    skyUniforms.showDisc.value=false;
     skyEnvironment?.dispose();skyEnvironment=pmrem.fromScene(environmentScene,.04,.1,2000);
-    scene.environment=skyEnvironment.texture;skyUniforms.showSunDisc.value=true;
+    scene.environment=skyEnvironment.texture;skyUniforms.showDisc.value=true;
     architecturalLandmarks?.encore?.setLighting(night);
     architecturalLandmarks?.schrafft?.setLighting(night);
     architecturalLandmarks?.citgo?.setLighting(night);
     architecturalLandmarks?.hatchShell?.setLighting(mode);
     architecturalLandmarks?.encore?.setReflection(skyEnvironment.texture);
-    sun.color.set(mode==='golden'?0xffd5a6:mode==='day'?0xfff3df:0x8eaad8);
-    sun.intensity=night?.16:mode==='golden'?3.6:3.4;hemi.intensity=night?.24:.68;
-    scene.environmentIntensity=night?.22:.16;renderer.toneMappingExposure=night?1.05:.93;
-    reflectionDirty=true;probeFace=-1;
+    sun.color.set(preset.direct);sun.intensity=preset.sun;
+    hemi.color.set(preset.sky);hemi.groundColor.set(preset.ground);hemi.intensity=preset.fill;
+    scene.environmentIntensity=preset.environment;renderer.toneMappingExposure=preset.exposure;
+    refreshProbe='immediate';probeFace=-1;
   }
   // Legacy scene downloads can finish during a lost context too. The first
   // environment render must wait even though geometry preparation can proceed.
@@ -368,13 +365,17 @@ export async function createWorld(renderer:THREE.WebGLRenderer,scene:THREE.Scene
     architecturalLandmarks?.citgo?.update(time);
     updateWater(time);
     underground=!!tunnelAt(city,position.x,position.z,position.y)?.covered;
-    const fog=scene.fog as THREE.Fog;
-    fog.color.set(underground?'#171c1d':mode==='night'?'#162536':mode==='golden'?'#b5b7b2':'#b6c9d5');fog.near=underground?55:250;fog.far=underground?230:1050;
-    tunnels.update?.(position,camera&&!underground?{camera,fogFar:fog.far}:undefined);
-    sky.visible=!underground&&mode!=='night';
-    sun.intensity=underground?.08:mode==='night'?.16:mode==='golden'?3.6:3.4;hemi.intensity=underground?.38:mode==='night'?.24:.68;
+    const preset=LIGHTING[mode];
     const groundY=height(position.x,position.z),altitude=Math.max(0,position.y-groundY);
-    updateSunShadow(sun,position,groundY,direction,flightShadows);fineCasters(flightShadows);sky.position.copy(position);
+    // Keep the fog opaque at the streaming boundary, but let a high view
+    // see more of the city before the haze builds up.
+    fog.color.set(underground?0x171c1d:preset.horizon);
+    fog.near=underground?55:250+Math.min(190,altitude);
+    fog.far=underground?230:1050;
+    tunnels.update?.(position,camera&&!underground?{camera,fogFar:fog.far}:undefined);
+    sky.visible=!underground;skyUniforms.time.value=time;
+    sun.intensity=underground?.08:preset.sun;hemi.intensity=underground?.38:preset.fill;
+    updateSunShadow(sun,position,groundY,direction,flightShadows);fineCasters(flightShadows);
     if(stream)streamer?.update(position,altitude,flying);far?.update(position,altitude);if(stream)airfield.update(position,altitude);
     for(const mesh of buildingChunks){const sphere=mesh.geometry.boundingSphere!;mesh.visible=Math.hypot(sphere.center.x-position.x,sphere.center.z-position.z)<1100+altitude*2+sphere.radius;}
     const night=mode==='night';
@@ -382,15 +383,19 @@ export async function createWorld(renderer:THREE.WebGLRenderer,scene:THREE.Scene
       // Keep the nearest lamps in ascending distance with ties in lamp order,
       // the same selection a stable sort of every lamp would give.
       let count=0;const slots=nearLamps.length;
-      for(let i=0;i<lampPositions.length;i++){
-        const d=lampPositions[i].distanceToSquared(position);if(count===slots&&d>=nearDistances[slots-1])continue;
+      for(let i=0;i<lampPositions.length+charlesBridges.lamps.length;i++){
+        const d=lampAt(i).distanceToSquared(position);if(count===slots&&d>=nearDistances[slots-1])continue;
         let j=count<slots?count++:slots-1;while(j>0&&nearDistances[j-1]>d){nearDistances[j]=nearDistances[j-1];nearLamps[j]=nearLamps[j-1];j--;}
         nearDistances[j]=d;nearLamps[j]=i;
       }
       // Each light hangs where its lamp shines from, with that lamp's strength and reach: a street lamp's globe, or a Turnpike luminaire 10 m up.
-      localLights.forEach((l,i)=>{if(i<count){const lamp=lampPositions[nearLamps[i]],light=lamp.light??STREET_LIGHT;l.position.copy(lamp);l.position.y+=light.rise;l.distance=light.distance;l.userData.intensity=light.intensity;}});
+      localLights.forEach((l,i)=>{
+        if(i>=count){l.intensity=0;return;}
+        const lamp=lampAt(nearLamps[i]),light=lamp.light??STREET_LIGHT;
+        l.position.copy(lamp);l.position.y+=light.rise;l.distance=light.distance;l.intensity=light.intensity;
+      });
     }
-    for(const l of localLights){l.visible=night;l.intensity=night?l.userData.intensity??STREET_LIGHT.intensity:0;}
+    for(const l of localLights)l.visible=night;
     updateSignals(time);
   }
   // One face of CubeCamera.update: mipmaps are generated only after face 5.
@@ -402,7 +407,7 @@ export async function createWorld(renderer:THREE.WebGLRenderer,scene:THREE.Scene
     // the building itself out of that capture so it cannot reflect itself.
     const encore=encoreReflectionProbe()?architecturalLandmarks?.encore?.group:undefined;
     if(encore)encore.visible=false;
-    player.visible=false;renderer.shadowMap.autoUpdate=false;scene.environment=skyEnvironment!.texture;skyUniforms.showSunDisc.value=false;
+    player.visible=false;renderer.shadowMap.autoUpdate=false;scene.environment=skyEnvironment!.texture;skyUniforms.showDisc.value=false;
     try{
       if(probe.coordinateSystem!==renderer.coordinateSystem){probe.coordinateSystem=renderer.coordinateSystem;probe.updateCoordinateSystem();}
       renderer.xr.enabled=false;if(face<5)probeTarget.texture.generateMipmaps=false;
@@ -410,7 +415,7 @@ export async function createWorld(renderer:THREE.WebGLRenderer,scene:THREE.Scene
     }finally{
       probeTarget.texture.generateMipmaps=mipmaps;renderer.setRenderTarget(target,cubeFace,mipLevel);renderer.xr.enabled=xr;
       if(encore)encore.visible=true;
-      player.visible=visible;renderer.shadowMap.autoUpdate=autoShadow;scene.environment=environment;skyUniforms.showSunDisc.value=true;
+      player.visible=visible;renderer.shadowMap.autoUpdate=autoShadow;scene.environment=environment;skyUniforms.showDisc.value=true;
     }
   }
   const encoreReflectionProbe=()=>!underground&&Math.hypot(probePosition.x-459,probePosition.z+5007)<480;
@@ -419,15 +424,16 @@ export async function createWorld(renderer:THREE.WebGLRenderer,scene:THREE.Scene
     // probe capture; a shadow sampler cannot use an uninitialized color texture.
     if(!probe||!probeTarget||!sun.shadow.map)return;
     if(probeFace<0){
-      if(!reflectionDirty&&(!highQuality||time-lastProbeTime<2.5||probePosition.distanceToSquared(position)<144))return;
+      if(!refreshProbe&&(!highQuality||time-lastProbeTime<2.5||probePosition.distanceToSquared(position)<144))return;
       probe.position.copy(position);probe.position.y=underground?position.y:Math.max(height(position.x,position.z)+2.1,position.y);
       probe.updateMatrixWorld(true); // the frame's one scene update ran before the probe moved
       probePosition.copy(position);lastProbeTime=time;probeFace=0;
       // The first capture and lighting changes render all six faces now so the
       // new environment shows at once. Travel refreshes spread the six faces
       // over consecutive frames, with the probe held at the captured position.
-      if(reflectionDirty){reflectionDirty=false;while(probeFace<6)renderProbeFace(probeFace++,player);}
+      if(refreshProbe==='immediate'){while(probeFace<6)renderProbeFace(probeFace++,player);}
       else renderProbeFace(probeFace++,player);
+      refreshProbe=null;
     }else renderProbeFace(probeFace++,player);
     if(probeFace<6)return;
     probeFace=-1;probeTarget.texture.needsPMREMUpdate=true;
@@ -435,7 +441,15 @@ export async function createWorld(renderer:THREE.WebGLRenderer,scene:THREE.Scene
     architecturalLandmarks?.encore?.setReflection(encoreReflectionProbe()?reflectionEnvironment.texture:skyEnvironment!.texture);
   }
   function setQuality(high:boolean){
-    highQuality=high;const size=options.mobile?1024:high?4096:2048;
+    // Restart a partial cube so Balanced never keeps a mix of both presets.
+    // Spread the replacement over six frames, as for a travel refresh.
+    if(probe&&high!==highQuality&&refreshProbe!=='immediate'){probeFace=-1;refreshProbe='gradual';}
+    highQuality=high;
+    const detailed=high&&!options.mobile;
+    skyUniforms.detailed.value=detailed;
+    materials.setRoadDetail(detailed);
+    const size=options.mobile?1024:high?4096:2048;
+    sun.shadow.radius=detailed?1.55:1;
     if(sun.shadow.mapSize.x!==size){sun.shadow.mapSize.set(size,size);sun.shadow.map?.dispose();sun.shadow.map=null;sun.shadow.needsUpdate=true;}
   }
   // Clear old-context listeners/handles while GL is lost. Disposing them only

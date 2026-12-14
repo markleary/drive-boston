@@ -45,7 +45,7 @@ function paintFacade(mobile:boolean){
   for(let y=0;y<512;y+=13){b.fillStyle='#848484';b.fillRect(0,y,512,10);b.fillStyle='#7a7a7a';b.fillRect(0,y+11,512,1);}
   r.fillStyle='#f0f0f0';r.fillRect(0,0,512,512);
   const paint=(fill:string,cls:string,x:number,y:number,w:number,h:number)=>{c.fillStyle=fill;c.fillRect(x,y,w,h);m.fillStyle=cls;m.fillRect(x,y,w,h);b.fillStyle='#808080';b.fillRect(x,y,w,h);};
-  const BODY='#ff0000',TRIM='#00ff00',SASH='#ffff00',SHUTTER='#0000ff',GLASS='#000000';
+  const BODY='#ff0000',TRIM='#00ff00',SASH='#ffffff',SHUTTER='#0000ff',GLASS='#000000';
   for(let row=0;row<2;row++)for(let col=0;col<g.columns;col++){
     const w=g.width*S,h=g.height*S,x=(g.spacing*(col+.5))*S-w/2,y=(6-g.rows[row])*S-h/2;
     // Louvred shutters (shown only by palettes that carry them).
@@ -116,15 +116,18 @@ vec3 houseFooting(vec2 t){
 const GLSL_TINT=/* glsl */`
 #include <color_fragment>
 {
-  vec4 classes=texture2D(houseMask,vMapUv);
-  float sashW=min(classes.r,classes.g),bodyW=max(classes.r-sashW,0.0),trimW=max(classes.g-sashW,0.0);
+  // A filtered texel on an edge belongs partly to each paint. Sum the
+  // coverage once: layering separate mixes over white left bright outlines
+  // around the shutter footprints even on houses with no shutters.
+  vec3 classes=texture2D(houseMask,vMapUv).rgb;
+  float sashW=min(min(classes.r,classes.g),classes.b);
+  vec3 weights=classes-sashW;
+  float glassW=max(0.0,1.0-sashW-weights.r-weights.g-weights.b);
   vec4 body=housePaint(0.0);
   vec3 lum=diffuseColor.rgb,clap=texture2D(interiorWallMap,vMapUv).rgb;
-  vec3 paint=mix(lum,lum*body.rgb,bodyW);
-  paint=mix(paint,lum*housePaint(1.0).rgb,trimW);
-  paint=mix(paint,lum*housePaint(2.0).rgb,sashW);
-  paint=mix(paint,mix(clap.r*body.rgb,lum*housePaint(4.0).rgb,body.a),classes.b);
-  diffuseColor.rgb=paint;
+  vec3 paint=body.rgb*weights.r+housePaint(1.0).rgb*weights.g+housePaint(2.0).rgb*sashW;
+  vec3 shutter=mix(clap.r*body.rgb,lum*housePaint(4.0).rgb,body.a);
+  diffuseColor.rgb=lum*(paint+glassW)+shutter*weights.b;
 }
 `;
 
@@ -132,14 +135,14 @@ export interface HouseMaterials { facade:THREE.MeshStandardMaterial; roofs:THREE
 export function createHouseMaterials(mobile=false):HouseMaterials {
   const p=paintFacade(mobile),mask=dataTexture(p.mask),palette=paletteTexture(),wall=canvasTexture(p.wall,true);
   const relief=dataTexture(p.relief),rough=dataTexture(p.rough);
-  const facade=new THREE.MeshStandardMaterial({map:canvasTexture(p.color,true),bumpMap:relief,bumpScale:.006,roughnessMap:rough,roughness:.92,metalness:0,envMapIntensity:1.4,emissiveMap:canvasTexture(p.glow,true),emissive:0xffffff,emissiveIntensity:.008});
+  const facade=new THREE.MeshStandardMaterial({map:canvasTexture(p.color,true),bumpMap:relief,bumpScale:.24,roughnessMap:rough,roughness:.92,metalness:0,envMapIntensity:1.4,emissiveMap:canvasTexture(p.glow,true),emissive:0xffffff,emissiveIntensity:.008});
   facade.name='house-clapboard';
   applyWindowInteriors(facade,HOUSE_GRID,4271,.82,wall);
   const interiors=facade.onBeforeCompile;
   facade.onBeforeCompile=(shader,renderer)=>{
     interiors.call(facade,shader,renderer);
     Object.assign(shader.uniforms,{houseMask:{value:mask},housePaletteMap:{value:palette},housePaletteSize:{value:HOUSE_PALETTES.length}});
-    shader.vertexShader=shader.vertexShader.replace('attribute float facadeTop;','attribute float facadeTop;\nattribute float housePalette;\nvarying float vHousePalette;').replace('vFacadeTop=facadeTop;','vFacadeTop=facadeTop;\nvHousePalette=housePalette;');
+    shader.vertexShader=shader.vertexShader.replace('attribute float facadeTop;','attribute float facadeTop;\nattribute float housePalette;\nvarying float vHousePalette;').replace('vFacadeTop=facadeTop;','vFacadeTop=facadeTop;\nvHousePalette=housePalette;\nvRoomSeed+=housePalette*31.0;');
     const hash='float interiorHash(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);}';
     shader.fragmentShader=shader.fragmentShader.replace(hash,hash+'\n'+GLSL_PARS).replace('#include <color_fragment>',GLSL_TINT)
       .replace('diffuseColor.rgb=texture2D(interiorWallMap,vMapUv).rgb;','diffuseColor.rgb=houseGable(texture2D(interiorWallMap,vMapUv).rgb);')
@@ -184,6 +187,6 @@ function roofMaterial(roof:HouseRoof,seed:number,mobile:boolean){
     for(let i=0;i<14000;i++){c.fillStyle=random()>.5?'#dfe3ea0d':'#05060812';c.fillRect(random()*512,random()*512,1,1);}
   }
   if(mobile)for(const source of [map,bump]){const reduced=canvas(256);reduced.ctx.drawImage(source,0,0,256,256);source.width=source.height=256;source.getContext('2d')!.drawImage(reduced.canvas,0,0);}
-  const material=new THREE.MeshStandardMaterial({map:canvasTexture(map,true),bumpMap:dataTexture(bump),bumpScale:.004,roughness:roof.kind==='shingle'?.93:.72,metalness:0});
+  const material=new THREE.MeshStandardMaterial({map:canvasTexture(map,true),bumpMap:dataTexture(bump),bumpScale:.18,roughness:roof.kind==='shingle'?.93:.72,metalness:0});
   material.name=`house-roof-${roof.id}`;return material;
 }

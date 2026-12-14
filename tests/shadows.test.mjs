@@ -2,12 +2,14 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import * as THREE from 'three';
 import {updateSunShadow} from '../src/render/shadows.ts';
+import {LIGHTING} from '../src/render/atmosphere.ts';
 import {createTreeField,updateFoliage} from '../src/render/foliage.ts';
 
-test('flight shadows contain ground and tall casters throughout the visible district in both sun directions',()=>{
+test('flight shadows contain ground and tall casters throughout the visible district in every light mode',()=>{
   const sun=new THREE.DirectionalLight(),position=new THREE.Vector3(2400,350,-1700),groundY=40;
   sun.shadow.camera.near=1;
-  for(const direction of [new THREE.Vector3(-270,255,330),new THREE.Vector3(-200,570,-240)]){
+  for(const preset of Object.values(LIGHTING)){
+    const direction=new THREE.Vector3(...preset.direction);
     updateSunShadow(sun,position,groundY,direction,true);
     sun.updateMatrixWorld();sun.target.updateMatrixWorld();sun.shadow.updateMatrices(sun);
     for(const [radius,height] of [[1000,0],[900,-40],[900,300]])for(let i=0;i<72;i++){
@@ -64,5 +66,22 @@ test('flight shadows retain distant tree silhouettes and switch immediately whil
     assert.ok(meshes().filter(m=>/LOD2/.test(m.name)).every(m=>!m.castShadow),'leaving flight restores tree shadow limits without advancing time');
   }finally{
     if(saved)Object.defineProperty(globalThis,'document',saved);else delete globalThis.document;
+  }
+});
+
+test('a fixed point stays on the same sub-texel grid during travel and climbs at all shadow resolutions',()=>{
+  const sun=new THREE.DirectionalLight(),point=new THREE.Vector3(3256,48,-468.25);
+  for(const {direction} of Object.values(LIGHTING))for(const size of [1024,2048,4096])for(const flight of [false,true]){
+    sun.shadow.mapSize.set(size,size);
+    const project=(x,z,y)=>{
+      updateSunShadow(sun,new THREE.Vector3(x,y+(flight?210:1),z),y,new THREE.Vector3(...direction),flight);
+      sun.updateMatrixWorld();sun.target.updateMatrixWorld();sun.shadow.updateMatrices(sun);
+      return point.clone().applyMatrix4(sun.shadow.matrix).multiplyScalar(size);
+    };
+    const start=project(3250,-470,40);
+    for(const offset of [.005,.061,1.14,20.521]){
+      const shift=project(3250+offset,-470+offset*.33,40+offset*.07).sub(start);
+      for(const delta of [shift.x,shift.y])assert.ok(Math.abs(delta-Math.round(delta))<1e-7,`fractional drift ${delta} at ${size}`);
+    }
   }
 });

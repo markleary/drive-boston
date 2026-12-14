@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { geometryParts, type VehicleSurface } from './car.ts';
-import { ellipsoid, exhaust, type P, type Parts } from './sports-car-shapes.ts';
+import { ellipsoid, exhaust, patch, type P, type Parts } from './sports-car-shapes.ts';
 import { PLAYER_CARS } from '../simulation/player-cars.ts';
 
 type Pair = [number, number];
@@ -62,19 +62,6 @@ export const wrxPlatePositions = {
   rear: face(-1,0,.012,.033),
   wordmark: face(-1,-.45,.078,.014),
 };
-
-function patch(parts:Parts, material:VehicleSurface, columns:number, rows:number, point:Surface, reverse=false) {
-  const vertices:number[] = [], indices:number[] = [];
-  for (let j=0;j<=rows;j++) for (let i=0;i<=columns;i++) vertices.push(...point(i/columns,j/rows));
-  for (let j=0;j<rows;j++) for (let i=0;i<columns;i++) {
-    const a=j*(columns+1)+i, b=a+columns+1;
-    if (reverse) indices.push(a,b,a+1,a+1,b,b+1);
-    else indices.push(a,a+1,b,a+1,b+1,b);
-  }
-  const g=new THREE.BufferGeometry();
-  g.setAttribute('position',new THREE.Float32BufferAttribute(vertices,3));
-  g.setIndex(indices); g.computeVertexNormals(); parts.add(material,g);
-}
 
 /** Join cross sections with curved, surface-following bands. Each row is
  * [height, left edge, right edge], ordered from the base upwards. */

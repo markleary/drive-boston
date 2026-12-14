@@ -45,7 +45,11 @@ export function createGraphics(renderer: THREE.WebGLRenderer, scene: THREE.Scene
   const beauty = new RenderPass(scene, camera);
   const ao = new GTAOPass(scene, camera, 1, 1);
   ao.blendIntensity = .9;
-  ao.updateGtaoMaterial({ radius: 1.5, thickness: 1.2, distanceExponent: 2, distanceFallOff: .7, scale: 1, samples: 12, screenSpaceRadius: false });
+  // AO multiplies the already fogged scene. Fade subpixel contact shadows
+  // before they turn into dark speckles and outlines in the distant haze.
+  ao.gtaoMaterial.defines.FRAGMENT_OUTPUT =
+    'vec4(vec3(mix(ao, 1.0, smoothstep(260.0, 730.0, -viewPos.z))), 1.0)';
+  ao.updateGtaoMaterial({ radius: 1.3, thickness: 1.1, distanceExponent: 2, distanceFallOff: .7, scale: 1.35, samples: 12, screenSpaceRadius: false });
   ao.updatePdMaterial({ radius: 5, rings: 2, samples: 8, depthPhi: 2, normalPhi: 3 });
   // The normal override used by GTAO cannot preserve alpha-cutout leaves. Keep
   // their opaque cards out of that buffer while retaining their real shadows.
@@ -86,17 +90,28 @@ export function createGraphics(renderer: THREE.WebGLRenderer, scene: THREE.Scene
     try { renderAO(r, write, read, dt, mask); }
     finally { r.setOpaqueSort(byMaterial); visible.forEach(object => { object.visible = true; }); r.shadowMap.autoUpdate = autoShadow; }
   };
-  const bloom = new UnrealBloomPass(new THREE.Vector2(1, 1), .13, .32, 1.35);
+  const bloom = new UnrealBloomPass(new THREE.Vector2(1, 1), .11, .26, 1.35);
   composer.addPass(beauty); composer.addPass(ao); composer.addPass(bloom); composer.addPass(new OutputPass());
   let quality = initial;
   function resize() {
     const ratio = Math.min(devicePixelRatio, quality === 'high' ? 1.5 : 1);
     renderer.setPixelRatio(ratio); renderer.setSize(innerWidth, innerHeight);
     composer.setPixelRatio(ratio); composer.setSize(innerWidth, innerHeight);
-    ao.setSize(Math.max(1, Math.round(innerWidth * ratio * .65)), Math.max(1, Math.round(innerHeight * ratio * .65)));
+    if (ao.enabled) {
+      ao.setSize(Math.max(1, Math.round(innerWidth * ratio * .65)), Math.max(1, Math.round(innerHeight * ratio * .65)));
+    } else {
+      // Disabling a pass skips its draws but leaves its render targets on
+      // the GPU. Resizing releases them even on a 1x display where the
+      // canvas stays the same size. Detailed restores them via setSize.
+      ao.setSize(1, 1); bloom.setSize(1, 1);
+      composer.renderTarget2.dispose();
+    }
   }
   function setQuality(mode: QualityMode) {
-    quality = mode; ao.enabled = mode === 'high'; bloom.enabled = mode === 'high'; resize();
+    quality = mode; ao.enabled = mode === 'high'; bloom.enabled = mode === 'high';
+    const samples = mode === 'high' ? 4 : 2;
+    if (target.samples !== samples) { target.dispose(); target.samples = samples; }
+    resize();
   }
   setQuality(initial);
   // The shadow map draws casters with a shared MeshDepthMaterial carrying each
