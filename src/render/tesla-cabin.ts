@@ -22,7 +22,7 @@ export function addTeslaCabin(p:Parts){
   // [z, half width at roof edge, crown y, roof-edge y]. The roof has a broad
   // shallow crown rather than the almost vertical sides of a single canopy dome.
   const stations=[
-    [-1.70,.801,.417,.411],[-1.48,.782,.497,.478],[-1.15,.747,.647,.617],
+    [-1.70,.801,.453,.501],[-1.48,.782,.506,.516],[-1.15,.747,.647,.617],
     [-.82,.707,.761,.730],[-.35,.680,.822,.785],[.08,.676,.817,.779],
     [.36,.693,.759,.725],[.66,.733,.600,.570],[.91,.775,.414,.402],[1.035,.796,.360,.357],
   ];
@@ -62,6 +62,16 @@ export function addTeslaCabin(p:Parts){
     for(const side of [-1,1])grid('paint',20,3,(v,u)=>top(THREE.MathUtils.lerp(from,to,v),side*(.946+u*.054)),side<0);
   }
   for(const z of [-1.695,-.76,.30,1.03])path('trim',Array.from({length:25},(_,i)=>top(z,-.946+i*1.892/24,.0025)),z===-.76||z===.30?.003:.006);
+  // The rear screen meets raised rear haunches on either side of the trunk.
+  // Roll the lower black border into the deck over the full span, covering
+  // the cut ends of the body mesh between the shoulders.
+  grid('trim',4,28,(v,u)=>{
+    const [x,y,z]=top(-1.70,.946*(2*u-1));
+    return [x,y-.051*v*v,z-.038*v];
+  });
+  p.box('trim',[1.37,.04,.422],[0,.378,-1.50]);
+  p.box('trim',[.326,.066,.115],[0,.426,-1.54]);
+  p.box('taillight',[.28,.014,.009],[0,.451,-1.599]);
   for(const side of [-1,1]){
     path('trim',Array.from({length:65},(_,i)=>top(-1.70+i*2.735/64,side*.946,.002)),.0035);
     // Side surface from belt to roof: large shaped C-pillar, narrow A-pillar
@@ -193,20 +203,20 @@ export function addTeslaCabin(p:Parts){
     rounded('rubber',[.065,.26,1.84],[side*.745,.12,-.21],.025);
     p.beam('trim',[side*.703,.225,.52],[side*.703,.225,-.94],.013,6);
   }
-  const steering=new THREE.TorusGeometry(.132,.012,7,32);steering.rotateX(-.20);steering.translate(-.395,.349,.397);p.add('trim',steering);
-  rounded('trim',[.105,.07,.035],[-.395,.349,.397],.015,[-.20,0,0]);
-  p.beam('chrome',[-.510,.349,.398],[-.440,.341,.396],.005,5);
-  p.beam('chrome',[-.350,.341,.396],[-.280,.349,.398],.005,5);
-  p.beam('trim',[-.395,.225,.421],[-.395,.329,.401],.010,6);
+  const steering=new THREE.TorusGeometry(.132,.012,7,32);steering.rotateX(-.20);steering.translate(.395,.349,.397);p.add('trim',steering);
+  rounded('trim',[.105,.07,.035],[.395,.349,.397],.015,[-.20,0,0]);
+  p.beam('chrome',[.510,.349,.398],[.440,.341,.396],.005,5);
+  p.beam('chrome',[.350,.341,.396],[.280,.349,.398],.005,5);
+  p.beam('trim',[.395,.225,.421],[.395,.329,.401],.010,6);
   // Floating centre display: black bezel with a restrained split UI visible
   // through the front screen. It is oriented toward the driver, not the road.
-  rounded('trim',[.322,.197,.019],[.015,.369,.558],.009,[-.12,0,0]);
-  rounded('glass',[.301,.175,.003],[.015,.369,.546],.004,[-.12,0,0]);
-  p.box('chrome',[.118,.004,.002],[-.063,.431,.533]);
-  p.box('chrome',[.056,.003,.002],[-.093,.413,.536]);
-  p.box('trim',[.119,.090,.002],[.084,.367,.533]);
-  path('chrome',[[.044,.398,.530],[.085,.387,.530],[.094,.349,.530],[.122,.326,.530]],.0022);
-  path('chrome',[[.028,.349,.530],[.066,.361,.530],[.139,.380,.530]],.0015);
+  rounded('trim',[.322,.197,.019],[-.015,.369,.558],.009,[-.12,0,0]);
+  rounded('glass',[.301,.175,.003],[-.015,.369,.546],.004,[-.12,0,0]);
+  p.box('chrome',[.118,.004,.002],[.063,.431,.533]);
+  p.box('chrome',[.056,.003,.002],[.093,.413,.536]);
+  p.box('trim',[.119,.090,.002],[-.084,.367,.533]);
+  path('chrome',[[-.044,.398,.530],[-.085,.387,.530],[-.094,.349,.530],[-.122,.326,.530]],.0022);
+  path('chrome',[[-.028,.349,.530],[-.066,.361,.530],[-.139,.380,.530]],.0015);
   // Discreet front camera/sensor pod at the top of the windscreen.
   rounded('rubber',[.15,.035,.105],[0,.723,.375],.015,[-.25,0,0]);
 }

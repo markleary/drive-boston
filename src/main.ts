@@ -5,6 +5,7 @@ import * as THREE from 'three';
 import { Ray } from '@dimforge/rapier3d-compat';
 import { DrivingPhysics } from './physics/vehicle';
 import { createCar } from './render/car';
+import { createCockpit } from './render/cockpit';
 import { createBike } from './render/bike';
 import { createHelicopter } from './render/helicopter';
 import { createHelicopterFlight, type FlightInput } from './simulation/helicopter';
@@ -71,6 +72,8 @@ async function boot(){
   let cameraMode:CameraMode='chase',lighting:LightingMode='golden';
   let travelMode:TravelMode='drive';
   let carId:PlayerCarId=DEFAULT_CAR,playerCar:ReturnType<typeof createCar>|undefined;
+  let cockpit:ReturnType<typeof createCockpit>|undefined;
+  function releaseCockpit(){cockpit?.dispose();cockpit=undefined;}
   let flight:ReturnType<typeof createHelicopterFlight>|undefined;let walker:ReturnType<typeof createWalker>|undefined;
   /** Whoever the world follows: the aircraft, the player on foot, or the vehicle. */
   const observerState=()=>travelMode==='helicopter'?flight?.state:travelMode==='walk'?walker?.state:physics?.getState();
@@ -108,11 +111,11 @@ async function boot(){
     onReset(){if(!physics)return;++teleport;// a reset cancels any destination still streaming in
     if(travelMode==='helicopter'){flight?.reset();populateNeighborhood();cameraSnap=true;lookOffset=0;}else if(travelMode==='walk'){walker?.resetToSidewalk();populateNeighborhood();cameraSnap=true;lookOffset=0;}else{const result=physics.resetToRoad();cameraSnap=true;lookOffset=0;return result;}},
     onCar(id){
-      if(id===carId)return;carId=id;physics?.setCar(id);audio.setCar(id);
+      if(id===carId)return;releaseCockpit();carId=id;physics?.setCar(id);audio.setCar(id);
       if(playerCar){scene.remove(playerCar.group);playerCar.dispose();playerCar=createCar(id);scene.add(playerCar.group);}
       keys.clear();cameraSnap=true;
     },
-    onCamera(mode){cancelCameraDrag();cameraMode=mode;cameraSnap=true;lookOffset=0;},
+    onCamera(mode){if(mode!=='cockpit')releaseCockpit();cancelCameraDrag();cameraMode=mode;cameraSnap=true;lookOffset=0;},
     onTravelMode(mode){
       if(!flight||!physics||!walker||mode===travelMode)return;
       const from=travelMode,afoot=walker.state;
@@ -124,7 +127,7 @@ async function boot(){
         // Having walked away from it, the vehicle is brought to the nearest street instead of the walk back.
         if(from==='walk'){const car=physics.getState();if(Math.hypot(car.x-afoot.x,car.z-afoot.z)>12||Math.abs(car.y-afoot.y)>4)physics.resetNear(afoot);}
       }
-      travelMode=mode;if(from==='walk'||mode==='walk')populateNeighborhood();keys.clear();cancelCameraDrag();audio.setMode(mode);cameraMode='chase';ui.setCamera(cameraMode);cameraSnap=true;lookOffset=0;orbitPitch=.3;zoom=1;
+      releaseCockpit();travelMode=mode;if(from==='walk'||mode==='walk')populateNeighborhood();keys.clear();cancelCameraDrag();audio.setMode(mode);cameraMode='chase';ui.setCamera(cameraMode);cameraSnap=true;lookOffset=0;orbitPitch=.3;zoom=1;
     },
     onLighting(mode){lighting=mode;world?.setLighting(mode);traffic?.setNight(mode==='night');setParkedNight(mode==='night');transit?.setNight(mode==='night');prudential?.setNight(mode==='night');metroLandmarks?.setNight(mode==='night');tdGarden?.setNight(mode==='night');setMelroseNight(mode==='night');setSiteNight(mode==='night');setMuseumNight(mode==='night');},
     onPause(){keys.clear();cancelCameraDrag();},
@@ -185,7 +188,7 @@ async function boot(){
       'A graphics context loss does not identify its underlying cause.',
     ].join('\n'));
     captureSession();startupTarget?.dispose();startupTarget=undefined;
-    graphics?.dispose();graphics=undefined;world?.releaseGraphicsTargets();releaseSceneContext(scene);environmentDirty=true;
+    graphics?.dispose();graphics=undefined;world?.releaseGraphicsTargets();releaseCockpit();releaseSceneContext(scene);environmentDirty=true;
   });
   // Three.js restores its WebGL state first; retain the existing scene, physics
   // and vehicle instead of booting a second world or resetting to the title.
@@ -423,6 +426,7 @@ async function boot(){
       world!.roadHeadlights.setPlayer(riding?null:carState,!walking&&!!interior?.covered);
       // First person on foot sees through the walker's eyes, except while lying knocked down.
       const firstPerson=walking&&cameraMode==='hood'&&!afoot.knocked;
+      const seated=travelMode==='drive'&&cameraMode==='cockpit';
       if(!riding)playerCar!.update(carState,lighting==='night'||!!interior?.covered,paused?0:dt);playerCar!.group.visible=!riding&&(away||cameraMode!=='hood');
       if(riding)bike.update(carState,lighting==='night'||!!interior?.covered,cameraMode==='hood'&&!away);bike.group.visible=riding;bike.rider.visible=!walking;
       helicopter.update(flight!.state,paused?0:dt,flying);helicopter.group.visible=flying&&cameraMode!=='hood';
@@ -435,12 +439,19 @@ async function boot(){
         padLook+=((away||back?0:-pad.rx*1.4)-padLook)*(1-Math.exp(-9*dt));
         if(away)orbitPitch=THREE.MathUtils.clamp(orbitPitch+pad.ry*dt*1.3,-.15,1.4);
       }
+      if(seated){
+        lookOffset=THREE.MathUtils.clamp(lookOffset,-1.45,1.45);
+        if(dragPointer===null&&!paused)lookOffset*=Math.exp(-7*dt);
+      }
       const turned=padLookBack?Math.PI:0,heading=(walking?afoot.viewYaw:state.yaw)+turned,viewOffset=lookOffset+padLook;
       const yaw=heading+viewOffset;target.set(state.x,state.y+(walking?1.4:movingTruck&&!away?1.35:.5),state.z);
       const portraitInset=cameraMode==='chase'?portraitChaseInset(ui.isTouchEnabled(),innerWidth,innerHeight):0;
-      applyChaseViewOffset(camera,innerWidth,innerHeight,portraitInset);
+      if(!seated)applyChaseViewOffset(camera,innerWidth,innerHeight,portraitInset);
       camera.up.set(0,1,0);
-      if(firstPerson){
+      if(seated){
+        cockpit??=createCockpit(carId);
+        cockpit.aim(playerCar!.group,camera,desired,look,padLookBack?Math.PI:THREE.MathUtils.clamp(viewOffset,-1.45,1.45));
+      }else if(firstPerson){
         // Eye level, a little ahead of the face; dragging or the right stick tilts the gaze.
         const tilt=(.3-orbitPitch)*1.05;desired.set(state.x+Math.sin(yaw)*.1,state.y+1.64,state.z+Math.cos(yaw)*.1);
         look.set(desired.x+Math.sin(yaw)*Math.cos(tilt)*20,desired.y+Math.sin(tilt)*20,desired.z+Math.cos(yaw)*Math.cos(tilt)*20);camera.fov=70;
@@ -470,10 +481,10 @@ async function boot(){
       }
       // First person is attached to the rider. Chase smoothing would leave the
       // camera meters behind the bike as speed increases.
-      camera.position.lerp(desired,cameraSnap||firstPerson||(riding&&!away&&cameraMode==='hood')?1:1-Math.exp(-(walking?10:7)*dt));
+      camera.position.lerp(desired,cameraSnap||firstPerson||seated||(riding&&!away&&cameraMode==='hood')?1:1-Math.exp(-(walking?10:7)*dt));
       // Pull the chase camera forward when a façade blocks its view. Query the
       // static collision world so orbiting alongside buildings stays readable.
-      if((cameraMode==='chase'||interior?.covered)&&!firstPerson){
+      if((cameraMode==='chase'||interior?.covered)&&!firstPerson&&!seated){
         cameraDirection.subVectors(camera.position,target);const cameraDistance=cameraDirection.length();cameraDirection.normalize();
         const obstruction=physics!.world.castRay(cameraRay,cameraDistance,true,undefined,undefined,physics!.chassisCollider,physics!.body,collider=>collider.parent()===null);
         if(obstruction)camera.position.copy(target).addScaledVector(cameraDirection,Math.max(.6,obstruction.timeOfImpact-.4));
@@ -490,7 +501,9 @@ async function boot(){
       for(const speed of streetLife.takeHits())if(!paused)audio.impact('pedestrian',speed);
       scene.updateMatrixWorld();renderer.info.reset();world!.updateReflections(target,elapsed,flying?helicopter.group:walking?player.group:riding?bike.group:playerCar!.group);
       if(warmNightPasses){const shown=switchedLights.map(light=>light.visible);for(const lampsOnly of [false,true]){switchedLights.forEach(light=>{light.visible=!lampsOnly||light instanceof THREE.PointLight;});graphics!.render(0);}switchedLights.forEach((light,i)=>{light.visible=shown[i];});warmNightPasses=false;}
-      graphics!.render(dt);frameCount++;fpsTimer+=raw;frameMs=raw*1000;if(fpsTimer>=.5){fps=Math.round(frameCount/fpsTimer);averageFrameMs=fpsTimer/frameCount*1000;frameCount=0;fpsTimer=0;}
+      graphics!.render(dt);
+      if(seated&&!padLookBack)cockpit!.render(renderer,carState,lighting,!!interior?.covered,ui.minimap,now,controls.throttle,scene.environment);
+      frameCount++;fpsTimer+=raw;frameMs=raw*1000;if(fpsTimer>=.5){fps=Math.round(frameCount/fpsTimer);averageFrameMs=fpsTimer/frameCount*1000;frameCount=0;fpsTimer=0;}
       const groundHeight=sampleElevation(city,state.x,state.z);
       ui.update(state,{fps,distance,travelMode,quality,groundHeight,performance:{fps,frameMs:averageFrameMs,drawCalls:renderer.info.render.calls,triangles:renderer.info.render.triangles,geometries:renderer.info.memory.geometries,textures:renderer.info.memory.textures,traffic:traffic!.count,transit:transit!.count,pedestrians:streetLife.count},gear:carState.gear,rpm:carState.rpm,wheelieRemaining:carState.wheelieRemaining,storrowed:carState.storrowed,altitude:flying?state.y-groundHeight:0,verticalSpeed:flying?flight!.state.verticalSpeed:0});saveTimer+=dt;if(saveTimer>5){saveTimer=0;save();}
       if(journal.startedAt&&now-lastSessionCapture>=15000)captureSession();
@@ -501,7 +514,7 @@ async function boot(){
       const observer=observerState()!;
       return {traffic:traffic!.population(observer),pedestrians:streetLife.population(observer)};
     };
-    const diagnostic={get ready(){return true;},snapshot:()=>({carId,state:physics!.getState(),flight:flight!.state,walker:{...walker!.state,knocked:walker!.state.knocked?.phase??null},terrain:terrainRange(city),groundHeight:sampleElevation(city,physics!.getState().x,physics!.getState().z),roadGrading,flightGroundHeight:sampleElevation(city,flight!.state.x,flight!.state.z),travelMode,paused:ui.isPaused(),touchInput:ui.getTouchInput(),flightTouchInput:ui.getFlightTouchInput(),camera:cameraMode,carBodyVisible:playerCar!.bodyVisible,vehicleScreenBounds:cameraMode==='hood'||(travelMode==='drive'&&!playerCar!.bodyVisible)?null:vehicleScreenBounds(travelMode==='helicopter'?helicopter.group:travelMode==='walk'?player.group:travelMode==='bike'?bike.group:playerCar!.group,camera,innerWidth,innerHeight),cameraPosition:{x:camera.position.x,y:camera.position.y,z:camera.position.z},lighting,quality,mobile,rendering:{postprocessing:!mobile,dynamicReflections:!mobile,shadowMapSize:world!.shadowMapSize,pixelRatio:renderer.getPixelRatio()},shadows:world!.shadowCoverage,farCity:world!.far?.stats(),fps,frameMs,drawCalls:renderer.info.render.calls,triangles:renderer.info.render.triangles,geometries:renderer.info.memory.geometries,textures:renderer.info.memory.textures,graphicsContext:{lost:contextLost,losses:contextLosses,builds:graphicsBuilds},physicsColliders:physics!.world.colliders.len(),sceneObjects:(()=>{let n=0;scene.traverse(()=>n++);return n;})(),buildings:city.buildings.length,roads:city.roads.length,landmarks:city.landmarks.length,neighborhoods:city.neighborhoods?.length??0,storefronts:streetscape?.userData.storefrontCount??streamer?.stats().storefronts,facades:facadeDetails?.userData??{facades:streamer?.stats().facades},rooftops:rooftops?.userData??{units:streamer?.stats().rooftops},park:park.group.userData,cityParks:cityParks?.userData??{trees:streamer?.stats().parkTrees},cityLandmarks:cityLandmarks.userData,metroLandmarks:metroLandmarks?.group.userData,tdGarden:tdGarden?.group.userData,embrace:embrace.group.userData,prudential:prudential?.group.userData,neighborhoodArchitecture:neighborhoodDetails?.userData??{porches:streamer?.stats().porches},groundCover:groundCover.group.userData,signalCount:world!.signals.length,tiles:streamer?.stats(),metro,windowInteriors:world!.materials.interiors(),bridges:world!.roadStructures.userData,transit:transit!.snapshot(),transitCount:transit!.count,construction:construction.snapshot(),trafficCount:traffic!.count,traffic:traffic!.snapshot(),population:population(),exactBuildingColliders:world!.buildingCollisions.length+(world!.streamer?.stats().exactMeshes??0),pedestrians:streetLife.count,pedestrianRelocations:streetLife.relocations,parkedCars:streetLife.parkedCount,parkingLots:{cars:parkingLots.count,stalls:parkingLots.stalls,solid:parkingLots.colliders.size,placed:parkingLots.cars},parkedVehicles:streetLife.parked.map(v=>({...v})),walkers:streetLife.pedestrians.map(p=>({x:p.position.x,y:p.position.y,z:p.position.z,yaw:p.yaw,knocked:p.knocked?.phase??null})),audio:audio.getStatus(),distance}),city,
+    const diagnostic={get ready(){return true;},snapshot:()=>({carId,state:physics!.getState(),flight:flight!.state,walker:{...walker!.state,knocked:walker!.state.knocked?.phase??null},terrain:terrainRange(city),groundHeight:sampleElevation(city,physics!.getState().x,physics!.getState().z),roadGrading,flightGroundHeight:sampleElevation(city,flight!.state.x,flight!.state.z),travelMode,paused:ui.isPaused(),touchInput:ui.getTouchInput(),flightTouchInput:ui.getFlightTouchInput(),camera:cameraMode,cockpit:cockpit?{car:cockpit.id,wheelAngle:cockpit.wheelAngle}:null,carBodyVisible:playerCar!.bodyVisible,vehicleScreenBounds:cameraMode==='hood'||(travelMode==='drive'&&!playerCar!.bodyVisible)?null:vehicleScreenBounds(travelMode==='helicopter'?helicopter.group:travelMode==='walk'?player.group:travelMode==='bike'?bike.group:playerCar!.group,camera,innerWidth,innerHeight),cameraPosition:{x:camera.position.x,y:camera.position.y,z:camera.position.z},lighting,quality,mobile,rendering:{postprocessing:!mobile,dynamicReflections:!mobile,shadowMapSize:world!.shadowMapSize,pixelRatio:renderer.getPixelRatio()},shadows:world!.shadowCoverage,farCity:world!.far?.stats(),fps,frameMs,drawCalls:renderer.info.render.calls,triangles:renderer.info.render.triangles,geometries:renderer.info.memory.geometries,textures:renderer.info.memory.textures,graphicsContext:{lost:contextLost,losses:contextLosses,builds:graphicsBuilds},physicsColliders:physics!.world.colliders.len(),sceneObjects:(()=>{let n=0;scene.traverse(()=>n++);return n;})(),buildings:city.buildings.length,roads:city.roads.length,landmarks:city.landmarks.length,neighborhoods:city.neighborhoods?.length??0,storefronts:streetscape?.userData.storefrontCount??streamer?.stats().storefronts,facades:facadeDetails?.userData??{facades:streamer?.stats().facades},rooftops:rooftops?.userData??{units:streamer?.stats().rooftops},park:park.group.userData,cityParks:cityParks?.userData??{trees:streamer?.stats().parkTrees},cityLandmarks:cityLandmarks.userData,metroLandmarks:metroLandmarks?.group.userData,tdGarden:tdGarden?.group.userData,embrace:embrace.group.userData,prudential:prudential?.group.userData,neighborhoodArchitecture:neighborhoodDetails?.userData??{porches:streamer?.stats().porches},groundCover:groundCover.group.userData,signalCount:world!.signals.length,tiles:streamer?.stats(),metro,windowInteriors:world!.materials.interiors(),bridges:world!.roadStructures.userData,transit:transit!.snapshot(),transitCount:transit!.count,construction:construction.snapshot(),trafficCount:traffic!.count,traffic:traffic!.snapshot(),population:population(),exactBuildingColliders:world!.buildingCollisions.length+(world!.streamer?.stats().exactMeshes??0),pedestrians:streetLife.count,pedestrianRelocations:streetLife.relocations,parkedCars:streetLife.parkedCount,parkingLots:{cars:parkingLots.count,stalls:parkingLots.stalls,solid:parkingLots.colliders.size,placed:parkingLots.cars},parkedVehicles:streetLife.parked.map(v=>({...v})),walkers:streetLife.pedestrians.map(p=>({x:p.position.x,y:p.position.y,z:p.position.z,yaw:p.yaw,knocked:p.knocked?.phase??null})),audio:audio.getStatus(),distance}),city,
       /** Browser specs: stream the tiles around a point and place the car there, as a map destination does. */
       travelTo:(x:number,z:number,yaw=0,roadId?:string)=>travelTo(x,z,()=>physics!.reset(x,z,yaw,roadId)),
       /** Browser specs: the GPS destination, route and turn-by-turn HUD (see `gps` in ui/interface.ts). */

@@ -62,6 +62,9 @@ test('Central Artery desktop interiors, surface ramp, Zakim connection and south
   await page.waitForTimeout(1400);let s=await snapshot(page);expect(s.state.y).toBeLessThan(p.y+2);expect(s.bridges.tunnels.roads).toBe(roads.length+highway);expect(s.tiles.failed).toBe(0);
   await page.screenshot({path:testInfo.outputPath('central-artery-interior-desktop.png')});
   await follow(page,main,station,station+100);await page.keyboard.press('c');await page.waitForTimeout(500);await page.screenshot({path:testInfo.outputPath('central-artery-hood.png')});
+  await page.keyboard.press('c');await page.waitForTimeout(500);s=await snapshot(page);
+  expect(s.camera).toBe('cockpit');expect(s.cameraPosition.y).toBeLessThan(s.state.y+1);
+  await page.screenshot({path:testInfo.outputPath('central-artery-cockpit.png')});
   await page.keyboard.press('c');await page.waitForTimeout(500);s=await snapshot(page);const at=roadProjection(main,s.state.x,s.state.z),current=tunnelStations(main)[at.index]+(tunnelStations(main)[at.index+1]-tunnelStations(main)[at.index])*at.t;
   expect(s.cameraPosition.y).toBeLessThan(tunnelPointAt(main,current).y+main.tunnel!.clearance+.2);await page.keyboard.press('c');
   const ramp=roads.find(r=>r.id==='central-artery-new-chardon-south-on')!;expect(ramp).toBeTruthy();
@@ -213,7 +216,7 @@ test('southern tunnel closures have tiled ceilings, a falling-tile warning and d
     await arrive(page,road,station(35),atStart);await page.screenshot({path:testInfo.outputPath(`${road.id}-dark-closure-approach.png`)});
     await arrive(page,road,station(12),atStart);await page.keyboard.press('c');await page.waitForTimeout(500);await expect(page.locator('#toast')).not.toHaveClass(/visible/);await page.waitForTimeout(220);
     await page.screenshot({path:testInfo.outputPath(`${road.id}-dark-closure-hood.png`)});
-    await page.keyboard.press('c');await page.keyboard.press('c');
+    await page.keyboard.press('c');await page.keyboard.press('c');await page.keyboard.press('c');
     await arrive(page,road,station(24),atStart);await page.keyboard.down('w');await page.waitForTimeout(5500);await page.keyboard.up('w');state=await snapshot(page);
     const hit=roadProjection(road,state.state.x,state.state.z),stations=tunnelStations(road),progress=stations[hit.index]+(stations[hit.index+1]-stations[hit.index])*hit.t;
     expect(atStart?progress:total-progress,'the visual continuation does not let the car bypass concrete barriers').toBeGreaterThan(5.1);

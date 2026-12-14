@@ -188,7 +188,7 @@ export function createCar(id:PlayerCarId=DEFAULT_CAR) {
     const geometry=tesla?createTeslaWordmarkGeometry():new THREE.PlaneGeometry(.25,.047);
     if(wrx){geometry.scale(.79,.79,1);geometry.rotateY(Math.PI);geometry.translate(...wrxPlatePositions.wordmark);}
     else if(gt2){geometry.scale(1.5,1.5,1);geometry.rotateY(Math.PI);geometry.translate(...GT2_STRADALE.plates.wordmark);}
-    else if(!tesla){geometry.rotateY(Math.PI);geometry.translate(supra?.35:0,gt?.20:supra?.27:.115,gt?-2.44:supra?-2.268:-2.322);}
+    else if(!tesla){geometry.rotateY(Math.PI+(supra?.061:0));geometry.translate(supra?-.417:0,gt?.20:supra?.263:.115,gt?-2.381:supra?-2.241:-2.296);}
     const wordmark=new THREE.Mesh(geometry,badge);if(tesla)wordmark.name='TeslaRearWordmark';group.add(wordmark);
   }
   const caliperMaterial=tesla||gt2?new THREE.MeshStandardMaterial({color:gt2?GT2_STRADALE.caliper:0xe22b25,metalness:.28,roughness:.29}):undefined;

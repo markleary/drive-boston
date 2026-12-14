@@ -84,7 +84,7 @@ export function formatRouteTime(seconds: number) {
   const minutes = Math.max(1, Math.round(seconds / 60));
   return minutes < 60 ? `${minutes} min` : `${Math.floor(minutes / 60)} h ${minutes % 60} min`;
 }
-const cameraNames: Record<CameraMode, string> = { chase: 'Chase camera', hood: 'Hood camera', aerial: 'Aerial camera' };
+const cameraNames: Record<CameraMode, string> = { chase: 'Chase camera', hood: 'Hood camera', cockpit: 'Cockpit camera', aerial: 'Aerial camera' };
 // Title screen copy. Status lines follow the displayed percentage; tips rotate while the screen is up.
 const LOAD_STEPS: [number, string][] = [[12,'Paving the Mass Pike'],[26,'Placing 4,000 orange cones'],[40,'Streaming Back Bay brownstones'],[54,'Timing the lights on Comm Ave'],[68,'Filling the Zakim with traffic'],[82,'Removing turn signals from local drivers'],[100,'Lighting up the Custom House clock']];
 const LOAD_TIPS = ['Storrow Drive overpasses are low. Box trucks get “Storrowed” every September.','Rotaries: traffic already in the circle has the right of way. In theory.','The Big Dig put I-93 underground. Follow the overhead signs in the tunnels.','Park in the Seaport and walk to the North End. There are no spots on Hanover Street.','The Harvard Bridge on Mass Ave is 364.4 smoots long, plus or minus one ear.'];
@@ -133,7 +133,7 @@ export function createInterface(city: CityData, callbacks: InterfaceCallbacks) {
         <span class="setting-label">Your vehicle</span><div class="segments" aria-label="Mobile travel mode"><button data-travel="drive" class="active" aria-pressed="true">Car</button><button data-travel="bike" aria-pressed="false">Ultra Bee</button><button data-travel="helicopter" aria-pressed="false">Helicopter</button><button data-travel="walk" aria-pressed="false">On foot</button></div></div>
         <label class="setting-label" for="car-select">Your car</label><select class="car-select" id="car-select" aria-describedby="car-description car-pad-help">${Object.entries(PLAYER_CARS).map(([id,car])=>`<option value="${id}"${id===DEFAULT_CAR?' selected':''}>${car.name}</option>`).join('')}</select><p class="touch-help" id="car-description">${PLAYER_CARS[DEFAULT_CAR].description}</p><p class="touch-help pad-only" id="car-pad-help">${g('DpadLR')} Change car</p>
         <span class="setting-label">Time of day</span><div class="segments" aria-label="Time of day"><button data-light="golden" class="active" aria-pressed="true">Golden hour</button><button data-light="day" aria-pressed="false">Daylight</button><button data-light="night" aria-pressed="false">Night</button></div>
-        <span class="setting-label">Your view</span><div class="segments" aria-label="Camera"><button data-camera="chase" class="active" aria-pressed="true">Chase</button><button data-camera="hood" aria-pressed="false">Hood</button><button data-camera="aerial" aria-pressed="false">Aerial</button></div>
+        <span class="setting-label">Your view</span><div class="segments" aria-label="Camera"><button data-camera="chase" class="active" aria-pressed="true">Chase</button><button data-camera="hood" aria-pressed="false">Hood</button><button data-camera="cockpit" aria-pressed="false">Cockpit</button><button data-camera="aerial" aria-pressed="false">Aerial</button></div>
         <span class="setting-label">City sound</span><div class="segments" aria-label="City sound"><button data-sound="on" class="active" aria-pressed="true">Sound on</button><button data-sound="off" aria-pressed="false">Muted</button></div>
         <span class="setting-label">Graphics</span><div class="segments" aria-label="Graphics quality"><button data-quality="high" class="active" aria-pressed="true">Detailed</button><button data-quality="balanced" aria-pressed="false">Balanced</button></div>
         <span class="setting-label">City traffic</span><div class="segments" aria-label="Traffic density"><button data-traffic-density="low" class="active" aria-pressed="true">Low</button><button data-traffic-density="medium" class="" aria-pressed="false">Medium</button><button data-traffic-density="high" class="" aria-pressed="false">High</button></div>
@@ -290,6 +290,8 @@ export function createInterface(city: CityData, callbacks: InterfaceCallbacks) {
     updatePause();
   }
   function setCamera(mode: CameraMode, notify = false) {
+    host.classList.toggle('in-cockpit',mode==='cockpit');
+    if(mode==='cockpit')resizeCanvas(mini);
     camera = mode; const name = travelMode === 'helicopter' && mode === 'hood' ? 'Cockpit camera' : travelMode==='bike'&&mode==='hood'?'Rider camera':travelMode==='walk'&&mode==='hood'?'First-person view':travelMode==='walk'&&mode==='chase'?'Over the shoulder':cameraNames[mode]; el('camera-label').textContent = name;
     host.querySelectorAll<HTMLButtonElement>('[data-camera]').forEach(b => { const active = b.dataset.camera === mode; b.classList.toggle('active', active); b.setAttribute('aria-pressed', String(active)); });
     if (notify) { callbacks.onCamera(mode); toast(name); }
@@ -299,7 +301,7 @@ export function createInterface(city: CityData, callbacks: InterfaceCallbacks) {
     host.querySelectorAll<HTMLButtonElement>('[data-light]').forEach(b => { const active = b.dataset.light === mode; b.classList.toggle('active', active); b.setAttribute('aria-pressed', String(active)); });
     if (notify) callbacks.onLighting(mode);
   }
-  function cycleCamera() { const modes: CameraMode[] = ['chase', 'hood', 'aerial']; setCamera(modes[(modes.indexOf(camera) + 1) % modes.length], true); }
+  function cycleCamera() { const modes: CameraMode[] = travelMode==='drive' ? ['chase', 'hood', 'cockpit', 'aerial'] : ['chase', 'hood', 'aerial']; setCamera(modes[(modes.indexOf(camera) + 1) % modes.length], true); }
   function setSound(enabled: boolean, notify = false) {
     sound = enabled;
     host.querySelectorAll<HTMLButtonElement>('[data-sound]').forEach(b => { const active = (b.dataset.sound === 'on') === enabled; b.classList.toggle('active', active); b.setAttribute('aria-pressed', String(active)); });
@@ -333,6 +335,7 @@ export function createInterface(city: CityData, callbacks: InterfaceCallbacks) {
     el('map-center').setAttribute('aria-label', flying ? 'Center map on helicopter' : riding ? 'Center map on bike' : walking ? 'Center map on yourself' : 'Center map on car');
     host.querySelector('.toolbar')?.setAttribute('aria-label', flying ? 'Flight controls' : walking ? 'Walking controls' : 'Drive controls');
     host.querySelector<HTMLButtonElement>('[data-camera="hood"]')!.textContent = flying ? 'Cockpit' : riding ? 'Rider' : walking ? 'First person' : 'Hood';
+    host.querySelector<HTMLButtonElement>('[data-camera="cockpit"]')!.hidden = mode!=='drive';
     renderControlTips();
     host.querySelectorAll<HTMLButtonElement>('[data-destination]').forEach(button => { const name = button.querySelector('strong')?.textContent; button.setAttribute('aria-label', `${flying ? 'Fly' : walking ? 'Start walking' : 'Start driving'} near ${name}`); });
     setCamera(camera);
@@ -580,6 +583,7 @@ export function createInterface(city: CityData, callbacks: InterfaceCallbacks) {
   host.querySelector('[data-hud="debug"]')!.addEventListener('click',diagnostics.toggleDebug);
   function setCar(id:PlayerCarId,persist=false){
     carId=id;
+    host.classList.toggle('no-dash-map',id==='moving-truck'||id==='supra-mk4');
     (el('car-select') as HTMLSelectElement).value=id;
     el('car-description').textContent=PLAYER_CARS[id].description;
     callbacks.onCar?.(id);
@@ -789,7 +793,7 @@ export function createInterface(city: CityData, callbacks: InterfaceCallbacks) {
   // eleven steps a second while the world outside moved every frame.
   const MINI_PAD=16,miniLayer=document.createElement('canvas'),miniLayerContext=miniLayer.getContext('2d')!;
   let miniDrawn:{x:number;z:number;scale:number}|undefined;
-  const miniShown=()=>started&&!isPaused()&&!document.hidden&&!host.classList.contains('hud-off');
+  const miniShown=()=>started&&!isPaused()&&!document.hidden&&(camera==='cockpit'&&!host.classList.contains('no-dash-map')||!host.classList.contains('hud-off'));
   function drawMiniMap() {
     if(!miniShown())return;if(!observed)miniWidth=mini.clientWidth;if(miniWidth===0)return;
     const dpr=Math.min(2,window.devicePixelRatio||1),pad=Math.round(MINI_PAD*dpr),scale=miniWidth / (travelMode === 'helicopter' ? 460 + Math.max(0, altitude - 30) * 2 : 460);
@@ -912,7 +916,7 @@ export function createInterface(city: CityData, callbacks: InterfaceCallbacks) {
   }
   updateTouchAvailability();updatePause();
   return {
-    update,isPaused,isMapOpen:()=>mapOpen,handleGamepad,
+    update,isPaused,isMapOpen:()=>mapOpen,handleGamepad,minimap:mini,
     /** Browser specs: set or clear the GPS destination as the atlas does, read the route and HUD, and find a world point on the open atlas. */
     gps:{setDestination,clear:()=>clearDestination(),mapScreenPoint,
       snapshot:()=>({...nav.snapshot(),guidance,remaining:nav.remaining().length,

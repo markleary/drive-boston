@@ -47,5 +47,5 @@ export interface CityData {
 export interface DriveInput { throttle: number; brake: number; steer: number; handbrake: boolean; wheelie?: boolean; }
 export interface VehicleState { x: number; y: number; z: number; yaw: number; speed: number; steering: number; }
 export type LightingMode = 'golden' | 'day' | 'night';
-export type CameraMode = 'chase' | 'hood' | 'aerial';
+export type CameraMode = 'chase' | 'hood' | 'cockpit' | 'aerial';
 export type TravelMode = 'drive' | 'helicopter' | 'bike' | 'walk';
